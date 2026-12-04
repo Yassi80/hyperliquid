@@ -1,0 +1,49 @@
+# Aggregated Flows — market list
+
+Verified 2026-12-04. Collection started **2026-12-04 16:32:44 UTC** on the VM (europe-west1-b);
+there is no aggregated data before that. Source of truth for aggr-server:
+`deploy/aggflows/aggr.config.json`.
+
+## Markets (39)
+
+| Asset | spot_cex | perp_cex | perp_hl | spot_hl (existing collector) |
+|---|---|---|---|---|
+| BTC | BINANCE:btcusdt, COINBASE:BTC-USD, OKEX:BTC-USDT, BYBIT:BTCUSDT-SPOT | BINANCE_FUTURES:btcusdt, BYBIT:BTCUSDT, OKEX:BTC-USDT-SWAP | HYPERLIQUID:BTC | — (UBTC is `low_significance`) |
+| ETH | BINANCE:ethusdt, COINBASE:ETH-USD, OKEX:ETH-USDT, BYBIT:ETHUSDT-SPOT | BINANCE_FUTURES:ethusdt, BYBIT:ETHUSDT, OKEX:ETH-USDT-SWAP | HYPERLIQUID:ETH | — |
+| SOL | BINANCE:solusdt, COINBASE:SOL-USD, OKEX:SOL-USDT, BYBIT:SOLUSDT-SPOT | BINANCE_FUTURES:solusdt, BYBIT:SOLUSDT, OKEX:SOL-USDT-SWAP | HYPERLIQUID:SOL | — |
+| HYPE | BINANCE:hypeusdt, COINBASE:HYPE-USD, OKEX:HYPE-USDT, BYBIT:HYPEUSDT-SPOT | BINANCE_FUTURES:hypeusdt, BYBIT:HYPEUSDT, OKEX:HYPE-USDT-SWAP | HYPERLIQUID:HYPE | `HYPE/spot` (@107, HYPE/USDC) |
+| ZEC | BINANCE:zecusdt, COINBASE:ZEC-USD, OKEX:ZEC-USDT | BINANCE_FUTURES:zecusdt, BYBIT:ZECUSDT, OKEX:ZEC-USDT-SWAP | HYPERLIQUID:ZEC | — |
+
+Reference price market (spec §5.7): BINANCE_FUTURES:<x>usdt for BTC/ETH/SOL/ZEC,
+HYPERLIQUID:HYPE for HYPE. Binance is reachable from the VM, so no Bybit fallback is needed.
+
+## Dropped
+
+| Market | Why |
+|---|---|
+| BYBIT:ZECUSDT-SPOT | Not listed: Bybit `instruments-info?category=spot` has no ZECUSDT; tickers returns `retCode 10001 "Not supported symbols"` (2026-12-04). |
+
+## Verification
+
+- All 39 symbols are in aggr-server's product lists (`/var/lib/aggflows/aggr-products/*.json`),
+  no `couldn't match` lines with `debug: true`. BYBIT:SOLUSDT and BYBIT:ZECUSDT needed the
+  pagination patch (`deploy/aggflows/patches/0002-…`); see deviations.md.
+- First VM check (16:39 UTC): 39/39 markets with trades in every 1m bar since start, 0 restarts.
+- Local pre-test (Mac, 2026-12-04 16:01–16:11 UTC): 10 markets × 10 closed 1m bars vs venue
+  klines, totals within ±0.12% (Binance, Bybit, OKX spot and perp).
+
+## Thin markets
+
+To decide after 24 h of data: a market is **thin** if more than ~5% of its 1m bars have no
+trades. Candidates by volume in the first minutes: COINBASE:HYPE-USD, OKEX:HYPE-USDT,
+BINANCE:hypeusdt, OKEX:ZEC-USDT, OKEX:ETH-USDT, COINBASE:ZEC-USD. (In the first 5 minutes every
+market still traded in every minute.) The list goes into the interface config in Phase 3.
+
+## Phase 1 checks
+
+| Check | How | Result |
+|---|---|---|
+| V1 volume units (Binance Futures, Bybit) | `python3 /opt/aggflows/validate.py` (3 closed 1h bars, ±3%) | pending (needs 3 full hours: after ~20:02 UTC 2026-12-04) |
+| V2 OKX contract conversion | same run | pending |
+| V7 restart | `debug: false` deploy restarts aggr; then `validate.py --tf 1m --bars 20` + `check.sh` | pending |
+| 24 h of bars, no unexplained restarts | `check.sh 1440` | pending (2026-12-05 16:33 UTC) |

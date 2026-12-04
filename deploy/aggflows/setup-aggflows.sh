@@ -61,7 +61,7 @@ echo "== compose files and config"
 python3 -m json.tool "$SRC/aggr.config.json" >/dev/null   # refuse a broken config
 OLD_SUM=$(sha256sum "$CONF/aggr.config.json" 2>/dev/null | cut -d' ' -f1 || true)
 install -m 644 "$SRC/Dockerfile.aggr" "$SRC/docker-compose.yml" "$SRC/.dockerignore" "$APP/"
-install -m 755 "$SRC/check.sh" "$APP/"
+install -m 755 "$SRC/check.sh" "$SRC/validate.py" "$APP/"
 install -m 644 "$SRC/aggr.config.json" "$CONF/aggr.config.json"
 NEW_SUM=$(sha256sum "$CONF/aggr.config.json" | cut -d' ' -f1)
 
