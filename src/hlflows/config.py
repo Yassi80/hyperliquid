@@ -292,6 +292,9 @@ class AggflowsConfig(msgspec.Struct, forbid_unknown_fields=True):
     # trade was at most thin_silence_min before the bar's close.
     silence_min: int = 10
     thin_silence_min: int = 60
+    # Assets that get the cross-exchange panels on the dashboard (when they are also
+    # dashboard coins, markets.coins).
+    dashboard_assets: list[str] = msgspec.field(default_factory=lambda: ["BTC", "HYPE"])
 
 
 class Config(msgspec.Struct, forbid_unknown_fields=True):
@@ -350,6 +353,9 @@ class Config(msgspec.Struct, forbid_unknown_fields=True):
                 raise ValueError(
                     f"aggflows.assets.{coin}.thin_markets: not its markets {sorted(extra)}"
                 )
+        unknown = set(agg.dashboard_assets) - set(agg.assets)
+        if unknown:
+            raise ValueError(f"aggflows.dashboard_assets: unknown assets {sorted(unknown)}")
         bad = set(agg.poll_offsets_s) - set(AGG_POLL_VENUES)
         if bad or any(not 0 <= v < agg.poll_interval_s for v in agg.poll_offsets_s.values()):
             raise ValueError("aggflows.poll_offsets_s: venues binance/bybit/okx, 0 <= offset < "

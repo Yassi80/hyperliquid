@@ -82,6 +82,26 @@ hlflows agg v3 --coins HYPE,BTC --hours 24                       # check V3
 hlflows aggpoller --once                                         # one live poll, printed
 ```
 
+## Dashboard
+
+The dashboard page (`hlflows dashboard`, rebuilt every 5 minutes on the VM) has a
+"cross-exchange flows" card under the HL charts for each coin in
+`[aggflows] dashboard_assets` (default BTC and HYPE; the coin must also be in
+`markets.coins`). It follows the page's coin and timeframe pickers and has its own:
+
+- **CVD from**: weekly or monthly open.
+- **OI in**: USD or coin units.
+
+Panels, top to bottom: reference price; liquidations per bar (longs liquidated blue,
+shorts red); taker delta per bar for each basket (faded = partial); CVD per basket (dotted
+from where it is missing flow); total OI; OI-weighted funding (8h %). Hovering shows every
+value for that bar, including OI and funding per venue and which markets didn't report.
+The badge shows markets and OI venues reporting in the last closed bar; its tooltip lists
+what's missing and the known limitations below. The "Table" view lists the same series.
+
+The panel series are built by `src/hlflows/aggflows/panels.py`. If aggr-server is down, the
+card says so and still draws OI and funding (they come from the database).
+
 ## Known limitations
 
 - **Liquidations are a lower bound.**

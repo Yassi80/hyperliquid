@@ -6,12 +6,20 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from hlflows import coverage as cov
 from hlflows import dashboard as dash
 from hlflows import data, store
 from hlflows.config import Config, StorageConfig
 from hlflows.timeutil import HOUR_MS, MINUTE_MS, TIMEFRAMES, now_ms, to_ms
 from hlflows.wallets import store as ws
+
+
+@pytest.fixture(autouse=True)
+def no_aggr_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cross-exchange panels read aggr-server; tests/test_aggflows_panels.py covers them."""
+    monkeypatch.setattr(dash, "build_agg", lambda *a, **k: {})
 
 
 def test_cvd_breaks_on_missing_delta_and_resumes() -> None:

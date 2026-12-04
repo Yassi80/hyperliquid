@@ -237,22 +237,40 @@ class AggFlows:
         complete is False until aggr-server has settled the bar (close + 2 min)."""
         if timeframe in CALENDAR_TIMEFRAMES:
             return self._calendar_flow_bars(asset, basket, timeframe, start_ms, end_ms)
+        return self.get_baskets_flow_bars(asset, [basket], timeframe, start_ms, end_ms)[basket]
+
+    def get_baskets_flow_bars(
+        self,
+        asset: str,
+        baskets: Iterable[str],
+        timeframe: str,
+        start_ms: int,
+        end_ms: int | None = None,
+    ) -> dict[str, pl.DataFrame]:
+        """get_flow_bars for several baskets of one asset, from one aggr-server request
+        (aggr-server timeframes only)."""
         if timeframe not in AGGR_TIMEFRAMES_MS:
-            raise ValueError(f"timeframe {timeframe!r}: choose from {', '.join(FLOW_TIMEFRAMES)}")
+            choices = ", ".join(AGGR_TIMEFRAMES_MS)
+            raise ValueError(f"timeframe {timeframe!r}: choose from {choices}")
         a = self.asset(asset)
-        markets = self.basket_markets(asset, basket)
+        members = {b: self.basket_markets(asset, b) for b in baskets}
+        markets = list(dict.fromkeys(m for ms in members.values() for m in ms))
         now = self._now()
         end = now if end_ms is None else end_ms
         tf_ms = AGGR_TIMEFRAMES_MS[timeframe]
         start = floor_ms(start_ms, tf_ms)
         if not markets or start >= end:
-            return pl.DataFrame(schema=FLOW_SCHEMA)
+            return {b: pl.DataFrame(schema=FLOW_SCHEMA) for b in members}
         thin = {m for m in markets if m in a.thin_markets}
         thin_ms = self.cfg.thin_silence_min * MINUTE_MS
         lookback = -(-thin_ms // tf_ms) * tf_ms if thin else 0
-        fetch = [*markets, a.reference_market]
-        mf = self.market_flows(fetch, tf_ms, start - lookback, end)
-        return self._basket_rows(mf, markets, a.reference_market, thin, tf_ms, start, now)
+        mf = self.market_flows([*markets, a.reference_market], tf_ms, start - lookback, end)
+        return {
+            b: self._basket_rows(mf, ms, a.reference_market, thin & set(ms), tf_ms, start, now)
+            if ms
+            else pl.DataFrame(schema=FLOW_SCHEMA)
+            for b, ms in members.items()
+        }
 
     def _basket_rows(
         self,
@@ -371,11 +389,18 @@ class AggFlows:
         if bucket_start(anchor_ms, tf, self.week_start) != anchor_ms:
             raise ValueError(f"anchor {anchor_ms} is not a {timeframe} bar open")
         bars = self.get_flow_bars(asset, basket, timeframe, anchor_ms, end_ms)
-        present = dict(zip(bars["ts"].to_list(), bars.iter_rows(named=True), strict=True))
         end = self._now() if end_ms is None else end_ms
+        return self.cvd_from_bars(bars, timeframe, anchor_ms, end)
+
+    def cvd_from_bars(
+        self, bars: pl.DataFrame, timeframe: str, anchor_ms: int, end_ms: int
+    ) -> pl.DataFrame:
+        """get_cvd's line from flow bars already loaded (they must cover anchor..end)."""
+        tf = TIMEFRAMES[timeframe]
+        present = {r["ts"]: r for r in bars.filter(pl.col("ts") >= anchor_ms).iter_rows(named=True)}
         rows = []
         cvd, tainted = 0.0, False
-        for ts in bucket_starts(tf, anchor_ms, end, self.week_start):
+        for ts in bucket_starts(tf, anchor_ms, end_ms, self.week_start):
             r = present.get(ts)
             if r is None:
                 tainted = True  # a bar with no data: the CVD after it is missing flow

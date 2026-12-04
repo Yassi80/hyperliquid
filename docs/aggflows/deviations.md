@@ -134,3 +134,26 @@ or the existing app actually does, and what we do.
 - Binance serves `forceOrder` streams on `wss://fstream.binance.com/market/ws`; the old
   `/ws` path connects but stays silent (checked 2026-12-04). aggr-server aed6102 already
   uses `/market/ws` (that commit is "restore USDⓈ-M liquidations"), so no change was needed.
+
+## Phase 4: dashboard choices the spec leaves open
+
+### Spot HL basket on the panels
+- Spec 8 lists spot_cex, perp_cex and perp_hl.
+- We do: the same, plus spot_hl where an asset has one (HYPE). HL spot is HYPE's main spot
+  market, so leaving it out would misstate HYPE's spot flow. BTC shows the three spec baskets.
+
+### Timeframes
+- Spec 8: "1h bars" for the delta panel.
+- We do: the panels follow the dashboard's timeframe picker (15m, 1h, 4h, 1d; 1h is the
+  page's default), over the same 200-bar window as the HL charts.
+
+### Partial data on the charts
+- Partial delta bars are drawn faded; a CVD line turns dotted from the first bar that is
+  partial or has no data since its anchor (`partial_since_anchor`). The readout names the
+  markets missing from each bar.
+- The quality badge counts markets and OI venues in the **last closed** bar of the selected
+  timeframe (the open bar is always short of some markets early on).
+
+### Liquidations panel
+- From the perp baskets via aggr-server only (Binance, Bybit, OKX). The recorder's partial
+  HL liquidations stay on the HL chart above, as before; they are not mixed in here.

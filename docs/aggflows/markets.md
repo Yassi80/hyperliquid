@@ -81,3 +81,13 @@ ORDER BY asset, venue;
 | V4 liquidation side | `tests/test_aggflows_v4_node.py`: 8 recorded Binance/Bybit messages through aggr-server's own connectors (`deploy/aggflows/tests/`); `test_v4_liquidation_side_mapping` for lsell → liq_long | ✅ 2026-12-04 (8/8) |
 | V8 no look-ahead | `tests/test_aggflows_interface.py::test_v8_snapshot_never_looks_ahead` (future data poisoned, snapshot unchanged; also fails if the window is moved a minute forward) | ✅ 2026-12-04 |
 | Shapes for all 5 assets | `test_snapshot_shape_for_every_asset`, `test_oi_funding_shape_for_every_asset`; live run against a local aggr-server | ✅ 2026-12-04 |
+
+## Phase 4 checks (dashboard)
+
+Cross-exchange card under the HL charts for `aggflows.dashboard_assets` (default BTC, HYPE).
+
+| Check | How | Result |
+|---|---|---|
+| Panels built from the interface, nothing filled in | `tests/test_aggflows_panels.py` | ✅ 2026-12-04 |
+| aggr-server down: page still builds, OI/funding still drawn, error shown | `test_aggr_server_down_keeps_oi` | ✅ 2026-12-04 |
+| Owner reviews the BTC and HYPE panels | https://hlflows.duckdns.org (BTC / HYPE, card "cross-exchange flows") | pending |

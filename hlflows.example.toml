@@ -173,6 +173,7 @@ aggr_timeout_s = 20               # interface: aggr-server /historical request t
 cache_ttl_s = 30                  # interface: in-process cache of /historical responses
 silence_min = 10                  # a market is silent after this long without a trade
 thin_silence_min = 60             # ... thin markets (assets.<X>.thin_markets) after this long
+dashboard_assets = ["BTC", "HYPE"]  # cross-exchange panels on the dashboard (also in markets.coins)
 
 [aggflows.poll_offsets_s]         # seconds after the minute each venue is polled
 binance = 2

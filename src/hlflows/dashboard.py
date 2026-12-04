@@ -236,16 +236,36 @@ def recorder_line(conn: sqlite3.Connection) -> str:
     return f"recorder {state}"
 
 
+def build_agg(
+    cfg: Config, conn: sqlite3.Connection, coins: list[str], tfs: list[Timeframe], n_bars: int
+) -> dict[str, Any]:
+    """Cross-exchange panels (aggflows) for the coins in aggflows.dashboard_assets."""
+    from hlflows.aggflows import panels
+    from hlflows.aggflows.interface import AggFlows
+
+    wanted = [c for c in coins if c in cfg.aggflows.dashboard_assets]
+    if not wanted:
+        return {}
+    flows = AggFlows.from_config(cfg, conn)
+    now = flows._now()
+    starts = {tf.name: _window_start(tf, n_bars, now, cfg.time.week_start) for tf in tfs}
+    return {c: panels.build_asset(flows, c, tfs, starts, now) for c in wanted}
+
+
 def build(
     cfg: Config, conn: sqlite3.Connection, coins: list[str], tfs: list[Timeframe], n_bars: int
 ) -> dict[str, Any]:
+    from hlflows.aggflows.panels import LIMITATIONS
+
     generated = now_ms()
+    agg = build_agg(cfg, conn, coins, tfs, n_bars)
     return {
         "generated": fmt_ms(generated),
         "generated_ms": generated,
         "recorder": recorder_line(conn),
         "tfs": [tf.name for tf in tfs],
-        "coins": {c: build_coin(cfg, conn, c, tfs, n_bars) for c in coins},
+        "coins": {c: build_coin(cfg, conn, c, tfs, n_bars) | {"agg": agg.get(c)} for c in coins},
+        "agg_limitations": LIMITATIONS,
         "coverage_note": (
             f"Watchlist = up to {cfg.wallets.max_active} wallets found in the trades feed "
             "(vaults and market makers excluded). Coverage = watchlist long (or short) "
