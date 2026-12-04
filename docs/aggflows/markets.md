@@ -50,6 +50,9 @@ market still traded in every minute.) The list goes into the interface config in
 
 ## Phase 2 checks (OI/funding poller)
 
+Poller (`hlflows-aggpoller.service`) live on the VM since **2026-12-04 17:23 UTC** (first poll
+minute); first 19 minutes: 15/15 rows ok every minute, no warnings, 56 MB RSS.
+
 | Check | How | Result |
 |---|---|---|
 | V5 funding normalisation | `tests/test_aggflows_poller.py::test_v5_funding_8h` (0.0001 @ 8h/4h/1h → 0.0001/0.0002/0.0008) | ✅ 2026-12-04 |
@@ -69,3 +72,12 @@ SELECT asset, venue, ROUND(oi_usd / 1e6, 1) AS oi_usd_m, ROUND(oi_base) AS oi_co
 FROM cex_oi_funding WHERE ts_ms = (SELECT MAX(ts_ms) FROM cex_oi_funding WHERE ok = 1)
 ORDER BY asset, venue;
 ```
+
+## Phase 3 checks (interface)
+
+| Check | How | Result |
+|---|---|---|
+| V3 HL cross-check (HYPE, BTC): 1h delta corr > 0.98, 24 h sum ±3% | `hlflows agg v3 --coins HYPE,BTC --hours 24` on the VM | pending (needs 24 h: after ~2026-12-05 17:00 UTC) |
+| V4 liquidation side | `tests/test_aggflows_v4_node.py`: 8 recorded Binance/Bybit messages through aggr-server's own connectors (`deploy/aggflows/tests/`); `test_v4_liquidation_side_mapping` for lsell → liq_long | ✅ 2026-12-04 (8/8) |
+| V8 no look-ahead | `tests/test_aggflows_interface.py::test_v8_snapshot_never_looks_ahead` (future data poisoned, snapshot unchanged; also fails if the window is moved a minute forward) | ✅ 2026-12-04 |
+| Shapes for all 5 assets | `test_snapshot_shape_for_every_asset`, `test_oi_funding_shape_for_every_asset`; live run against a local aggr-server | ✅ 2026-12-04 |

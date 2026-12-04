@@ -284,6 +284,14 @@ class AggflowsConfig(msgspec.Struct, forbid_unknown_fields=True):
     )
     # Binance lists non-8h funding intervals in /fapi/v1/fundingInfo; refreshed this often.
     binance_funding_info_s: float = 3600.0
+    # Interface (`hlflows.aggflows.interface`): aggr-server /historical calls.
+    aggr_timeout_s: float = 20.0
+    cache_ttl_s: float = 30.0  # in-process cache of /historical responses (spec 7.3)
+    # A market is silent after this long without a trade (spec 9); thin markets get longer.
+    # In get_flow_bars a thin market with no trade in a bar still "reports" it if its last
+    # trade was at most thin_silence_min before the bar's close.
+    silence_min: int = 10
+    thin_silence_min: int = 60
 
 
 class Config(msgspec.Struct, forbid_unknown_fields=True):
@@ -337,6 +345,11 @@ class Config(msgspec.Struct, forbid_unknown_fields=True):
             bad = set(a.oi_venues) - set(AGG_OI_VENUES)
             if bad:
                 raise ValueError(f"aggflows.assets.{coin}.oi_venues: unknown venues {sorted(bad)}")
+            extra = set(a.thin_markets) - set(a.spot_cex + a.perp_cex + a.perp_hl)
+            if extra:
+                raise ValueError(
+                    f"aggflows.assets.{coin}.thin_markets: not its markets {sorted(extra)}"
+                )
         bad = set(agg.poll_offsets_s) - set(AGG_POLL_VENUES)
         if bad or any(not 0 <= v < agg.poll_interval_s for v in agg.poll_offsets_s.values()):
             raise ValueError("aggflows.poll_offsets_s: venues binance/bybit/okx, 0 <= offset < "

@@ -88,3 +88,49 @@ or the existing app actually does, and what we do.
   `nextPageCursor`. Bybit's product count went from 1016 to 1467.
 - Patches are applied by `setup-aggflows.sh` on top of the pinned commit aed6102 on every
   deploy (the checkout is reset first). Worth reporting upstream.
+
+## Phase 3: interface choices the spec leaves open
+
+### Return types
+- Spec 7.2: functions return "rows"; get_oi_funding has "per venue {oi_base, oi_usd,
+  funding_8h, ok}".
+- We do: polars DataFrames (as `hlflows.data` does). Per-venue values are flat columns
+  `oi_usd_<venue>` etc. rather than nested dicts, so the dashboard can plot them directly.
+  get_event_snapshot returns a plain dict (JSON-able).
+
+### "Reports" for thin markets
+- Spec: a thin market reports a bar if "its last trade was within its threshold".
+- We do: the last trade time is taken as the close of the market's last bar with trades,
+  at the requested timeframe (an upper bound, exact to the bar). Measured against the bar's
+  close, or now for the forming bar. Threshold `thin_silence_min` = 60 (spec 9).
+
+### Snapshot windows end at the settled minute; window quality uses silence
+- Spec: "trailing CLOSED bars ending at or before ts_ms"; quality lists missing markets.
+- We do:
+  - Windows end at `min(ts, now − 2 min)` floored to the minute, returned as
+    `window_end_ms`. A live call would otherwise always include minutes aggr-server
+    hasn't resampled yet.
+  - The windows are built from 1m bars. A market is missing from a window if it went
+    silent inside it, using the alert thresholds of spec 9 (10 min, 60 for thin markets).
+  - Per-minute "reports" would flag any market that had a single trade-less minute in 24h.
+
+### OI "at" a moment
+- We do: a venue's OI at time T is its latest ok poll for a minute that had ended by T, and
+  at most 2 minutes old. Older or failed polls mean the venue is missing (quality flag), not
+  carried forward. In get_oi_funding a venue's bar value is its last ok poll in the bar.
+
+### HL liquidations
+- Spec 10: HL liquidations are absent (aggr's HL connector doesn't flag them).
+- We do: `liq_*` stays aggr-only (HL = 0) exactly as specified. The recorder's own,
+  partial HL liquidations are offered separately: `get_hl_liquidations()` and the snapshot
+  fields `hl_liq_long_usd_partial` / `hl_liq_short_usd_partial`.
+
+### HL ZEC OI and funding
+- Spec 7.2: HL OI/funding come from the existing collector. It doesn't record ZEC.
+- We do: ZEC's `hl` venue is reported missing (quality flag) until it's added to the
+  recorder's coins or to the poller.
+
+### Binance liquidations stream path
+- Binance serves `forceOrder` streams on `wss://fstream.binance.com/market/ws`; the old
+  `/ws` path connects but stays silent (checked 2026-12-04). aggr-server aed6102 already
+  uses `/market/ws` (that commit is "restore USDⓈ-M liquidations"), so no change was needed.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.console import Console
@@ -21,6 +21,9 @@ from hlflows.backfill import run_backfill
 from hlflows.budget import WeightBudget
 from hlflows.config import Config, load_config
 from hlflows.timeutil import fmt_ms, now_ms, parse_date, parse_timeframes
+
+if TYPE_CHECKING:
+    from hlflows.aggflows.interface import AggFlows
 
 app = typer.Typer(
     help="Hyperliquid flows data: backfill, record, inspect, export.", no_args_is_help=True
@@ -558,3 +561,148 @@ def alerts(
         console.print(f"[red]error:[/] {err}")
     if result.push_errors or result.routine_error:
         raise typer.Exit(1)
+
+
+agg_app = typer.Typer(
+    help="Cross-exchange flows (aggflows): aggr-server baskets, CEX OI/funding, checks.",
+    no_args_is_help=True,
+)
+app.add_typer(agg_app, name="agg")
+
+
+def _flows() -> tuple[Config, AggFlows]:
+    from hlflows.aggflows.interface import AggFlows
+
+    cfg = _config()
+    return cfg, AggFlows.from_config(cfg, db.connect(cfg.storage.db_path))
+
+
+def _print_frame(title: str, df: object, money: tuple[str, ...] = ()) -> None:
+    import polars as pl
+
+    assert isinstance(df, pl.DataFrame)
+    table = Table(title=title, title_justify="left")
+    for col in df.columns:
+        table.add_column(col, justify="left" if col in ("ts", "missing_markets") else "right")
+    for row in df.iter_rows(named=True):
+        cells = []
+        for col, v in row.items():
+            if col == "ts":
+                cells.append(fmt_ms(v))
+            elif v is None:
+                cells.append("-")
+            elif isinstance(v, bool):
+                cells.append("yes" if v else "no")
+            elif isinstance(v, list):
+                cells.append(", ".join(v))
+            elif col in money:
+                cells.append(f"{v / 1e6:,.2f}M")
+            elif isinstance(v, float):
+                cells.append(f"{v:,.4g}" if abs(v) < 1 else f"{v:,.2f}")
+            else:
+                cells.append(str(v))
+        table.add_row(*cells)
+    console.print(table)
+
+
+@agg_app.command("bars")
+def agg_bars(
+    asset: str,
+    basket: Annotated[
+        str, typer.Option(help="spot_cex, spot_hl, perp_cex, perp_hl, spot_all, perp_all")
+    ] = "perp_all",
+    tf: Annotated[str, typer.Option(help="1m 5m 15m 1h 4h 1d 1w 1M")] = "1h",
+    hours: Annotated[float, typer.Option(help="How far back")] = 24,
+) -> None:
+    """Basket flow bars (get_flow_bars): buy/sell/delta, liquidations, markets reporting."""
+    _, flows = _flows()
+    df = flows.get_flow_bars(asset, basket, tf, now_ms() - int(hours * 3_600_000))
+    _print_frame(f"{asset} {basket} {tf}", df.drop("markets_expected"),
+                 ("buy_usd", "sell_usd", "delta_usd", "liq_long_usd", "liq_short_usd"))  # fmt: skip
+
+
+@agg_app.command("cvd")
+def agg_cvd(
+    asset: str,
+    basket: Annotated[str, typer.Option()] = "perp_all",
+    tf: Annotated[str, typer.Option()] = "1h",
+    anchor: Annotated[
+        str, typer.Option(help="week (weekly open), month, or a UTC date/time")
+    ] = "week",
+) -> None:
+    """Anchored CVD (get_cvd), from 0 at the anchor."""
+    from hlflows.timeutil import TIMEFRAMES, bucket_start
+
+    cfg, flows = _flows()
+    if anchor in ("week", "month"):
+        tf_anchor = TIMEFRAMES["1w" if anchor == "week" else "1M"]
+        anchor_ms = bucket_start(now_ms(), tf_anchor, cfg.time.week_start)
+    else:
+        anchor_ms = parse_date(anchor)
+    df = flows.get_cvd(asset, basket, tf, anchor_ms)
+    _print_frame(f"{asset} {basket} CVD {tf} since {fmt_ms(anchor_ms)} UTC", df,
+                 ("delta_usd", "cvd_usd"))  # fmt: skip
+
+
+@agg_app.command("oi")
+def agg_oi(
+    asset: str,
+    tf: Annotated[str, typer.Option()] = "1h",
+    hours: Annotated[float, typer.Option()] = 24,
+) -> None:
+    """OI and funding per venue and in total (get_oi_funding)."""
+    _, flows = _flows()
+    df = flows.get_oi_funding(asset, tf, now_ms() - int(hours * 3_600_000))
+    keep = ["ts", *[c for c in df.columns if c.startswith("oi_usd_")], "oi_change_pct",
+            *[c for c in df.columns if c.startswith("funding_8h_")], "venues_reporting",
+            "complete"]  # fmt: skip
+    _print_frame(f"{asset} OI / funding {tf}", df.select(keep),
+                 tuple(c for c in keep if c.startswith("oi_usd_")))  # fmt: skip
+
+
+@agg_app.command("snapshot")
+def agg_snapshot(
+    asset: str,
+    at: Annotated[str | None, typer.Option(help="UTC date/time (default: now)")] = None,
+) -> None:
+    """Event snapshot (get_event_snapshot) as JSON: trailing 1h/4h/24h flow, OI, funding."""
+    import json
+
+    _, flows = _flows()
+    snap = flows.get_event_snapshot(asset, parse_date(at) if at else now_ms())
+    console.print_json(json.dumps(snap))
+
+
+@agg_app.command("v3")
+def agg_v3(
+    coins: Annotated[str, typer.Option(help="Comma-separated HL coins")] = "HYPE,BTC",
+    hours: Annotated[int, typer.Option()] = 24,
+) -> None:
+    """V3: aggr-server's HYPERLIQUID:<coin> 1h delta vs the recorder's (corr > 0.98, sum ±3%)."""
+    from hlflows.aggflows.checks import V3_MAX_SUM_DIFF, V3_MIN_CORR, v3
+
+    _, flows = _flows()
+    failed = False
+    for coin in [c.strip() for c in coins.split(",") if c.strip()]:
+        res = v3(flows, coin, hours)
+        table = Table(title=f"V3 {coin}: aggr HYPERLIQUID:{coin} vs recorder, 1h delta",
+                      title_justify="left")  # fmt: skip
+        for col in ("hour (UTC)", "aggr delta $", "recorder delta $", "diff $",
+                    "aggr vol $M", "recorder vol $M"):  # fmt: skip
+            table.add_column(col, justify="right")
+        for h in res.hours:
+            table.add_row(fmt_ms(h.ts), f"{h.aggr_delta:,.0f}", f"{h.rec_delta:,.0f}",
+                          f"{h.aggr_delta - h.rec_delta:,.0f}", f"{h.aggr_volume / 1e6:,.2f}",
+                          f"{h.rec_volume / 1e6:,.2f}")  # fmt: skip
+        console.print(table)
+        corr, sd, vd = res.corr, res.sum_diff, res.volume_diff
+        console.print(
+            f"  hours compared {len(res.hours)} (skipped {res.skipped}); "
+            f"corr {'-' if corr is None else f'{corr:.4f}'} (need > {V3_MIN_CORR}); "
+            f"delta sum diff {'-' if sd is None else f'{sd:+.2%}'} "
+            f"(need within ±{V3_MAX_SUM_DIFF:.0%}); "
+            f"volume diff {'-' if vd is None else f'{vd:+.2%}'}"
+        )
+        console.print(f"  [bold]{'PASS' if res.passed else 'FAIL'}[/bold]")
+        failed = failed or not res.passed
+    raise typer.Exit(1 if failed else 0)
