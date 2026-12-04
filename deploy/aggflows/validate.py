@@ -4,6 +4,7 @@ vs each venue's own klines. Standard library only (runs with the system python3)
 
   python3 /opt/aggflows/validate.py                 # V1+V2: last 3 closed 1h bars, +-3%
   python3 /opt/aggflows/validate.py --tf 1m --bars 20   # per minute, e.g. around a restart (V7)
+  python3 /opt/aggflows/validate.py --tf 1m --bars 60 --end 2026-12-04T19:00  # a past window
 
 V1: BINANCE_FUTURES:btcusdt vs /fapi/v1/klines quote volume (index 7),
     BYBIT:BTCUSDT vs /v5/market/kline turnover (index 6).
@@ -15,6 +16,7 @@ skipped: aggr-server resamples every 60s, so it may still be missing its tail.
 from __future__ import annotations
 
 import argparse
+import calendar
 import json
 import time
 import urllib.parse
@@ -74,13 +76,21 @@ def venue_volumes(venue: str, sym: str, frm: int, to: int, tf: str) -> dict[int,
     return {int(x[0]): float(x[7]) for x in k["data"]}  # type: ignore[index]
 
 
+def fmt_t(ms: int, fmt: str) -> str:
+    return time.strftime(fmt, time.gmtime(ms / 1000))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tf", choices=list(TF_MS), default="1h")
     ap.add_argument("--bars", type=int, default=3)
+    ap.add_argument("--end", help="UTC end of the window, e.g. 2026-12-04T19:00 (default: now)")
     a = ap.parse_args()
     tf = TF_MS[a.tf]
     now = int(time.time() * 1000)
+    if a.end:
+        end = calendar.timegm(time.strptime(a.end, "%Y-%m-%dT%H:%M")) * 1000
+        now = min(now, end + 120_000)
     to = (now - 120_000) // tf * tf  # last bar that closed >= 2 minutes ago
     frm = to - a.bars * tf
     agg = aggr_volumes(frm, to, tf)
@@ -88,6 +98,8 @@ def main() -> int:
     print(f"{a.tf} bars {time.strftime(fmt, time.gmtime(frm / 1000))} -> "
           f"{time.strftime(fmt, time.gmtime(to / 1000))} UTC, aggr vs venue quote volume (%)")
     failed = False
+    long = a.bars > 12  # many bars: one line per bar (time, then each market) after the summary
+    grid: dict[str, list[str]] = {}
     for market, (check, venue, sym) in MARKETS.items():
         ref = venue_volumes(venue, sym, frm, to, a.tf)
         cells, ta, tr, bad = [], 0.0, 0.0, False
@@ -105,7 +117,14 @@ def main() -> int:
         if check and bad:
             failed = True
         total = f"{(ta / tr - 1) * 100:+.2f}" if tr else "n/a"
-        print(f"  {check or '  '} {verdict:4} {market:26} {' '.join(cells)} | total {total}")
+        grid[market] = cells
+        shown = "" if long else " ".join(cells) + " |"
+        print(f"  {check or '  '} {verdict:4} {market:26} {shown} total {total}")
+    if long:
+        names = [f"{venue}:{sym[:9]}" for _, venue, sym in MARKETS.values()]
+        print("\n  " + " " * len(fmt_t(frm, fmt)) + "".join(f"{n:>16}" for n in names))
+        for i, t in enumerate(range(frm, to, tf)):
+            print(f"  {fmt_t(t, fmt)}" + "".join(f"{grid[m][i]:>16}" for m in MARKETS))
     return 1 if failed and a.tf == "1h" else 0
 
 
