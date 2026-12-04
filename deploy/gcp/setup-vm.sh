@@ -77,8 +77,9 @@ install -m 644 "$APP"/deploy/gcp/systemd/*.service "$APP"/deploy/gcp/systemd/*.t
 install -m 755 "$APP/deploy/gcp/sync.sh" "$APP/deploy/gcp/backup.sh" "$RUNTIME/"
 systemctl daemon-reload
 systemctl enable --now hlflows-sync.timer hlflows-backup.timer hlflows-dashboard.timer
-systemctl enable hlflows-recorder.service
+systemctl enable hlflows-recorder.service hlflows-aggpoller.service
 systemctl restart hlflows-recorder.service
+systemctl restart hlflows-aggpoller.service
 systemctl start --no-block hlflows-dashboard.service   # first build now, then every 5 min
 
 echo "== done"

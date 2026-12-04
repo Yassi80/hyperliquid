@@ -1,0 +1,45 @@
+{
+    "retCode": 0,
+    "retMsg": "OK",
+    "result": {
+        "category": "linear",
+        "list": [
+            {
+                "symbol": "BTCUSDT",
+                "lastPrice": "50752.90",
+                "indexPrice": "50779.81",
+                "markPrice": "50754.23",
+                "prevPrice24h": "54347.30",
+                "price24hPcnt": "-0.066137",
+                "highPrice24h": "54748.10",
+                "lowPrice24h": "50030.00",
+                "prevPrice1h": "50950.00",
+                "openInterest": "77872.773",
+                "openInterestValue": "3952372631.58",
+                "singleOpenInterest": "38936.387",
+                "singleOpenInterestValue": "1976186341.17",
+                "turnover24h": "14225390913.1391",
+                "volume24h": "273118.6510",
+                "fundingRate": "-0.00001101",
+                "nextFundingTime": "1796428800000",
+                "predictedDeliveryPrice": "",
+                "basisRate": "",
+                "deliveryFeeRate": "",
+                "deliveryTime": "0",
+                "ask1Size": "1.701",
+                "bid1Price": "50752.80",
+                "ask1Price": "50752.90",
+                "bid1Size": "0.500",
+                "basis": "",
+                "preOpenPrice": "",
+                "preQty": "",
+                "curPreListingPhase": "",
+                "fundingIntervalHour": "8",
+                "basisRateYear": "",
+                "fundingCap": "0.00333"
+            }
+        ]
+    },
+    "retExtInfo": {},
+    "time": 1796403319510
+}

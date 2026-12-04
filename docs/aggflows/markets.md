@@ -47,3 +47,25 @@ market still traded in every minute.) The list goes into the interface config in
 | V2 OKX contract conversion | same run | pending |
 | V7 restart | `debug: false` deploy restarts aggr; then `validate.py --tf 1m --bars 20` + `check.sh` | pending |
 | 24 h of bars, no unexplained restarts | `check.sh 1440` | pending (2026-12-05 16:33 UTC) |
+
+## Phase 2 checks (OI/funding poller)
+
+| Check | How | Result |
+|---|---|---|
+| V5 funding normalisation | `tests/test_aggflows_poller.py::test_v5_funding_8h` (0.0001 @ 8h/4h/1h → 0.0001/0.0002/0.0008) | ✅ 2026-12-04 |
+| Live loop | Mac, 3 minutes: 15/15 rows ok each minute, keyed to the minute, venues at +2/+5/+8 s | ✅ 2026-12-04 |
+| 24 h of rows, ≥ 99% ok per venue/asset | SQL below, 24 h after deploy | pending |
+| V6 OI vs Coinglass per exchange, ±10% | owner, by hand, from the latest rows (SQL below) | pending |
+
+```sql
+-- ok share per venue/asset, last 24 h (expect 1440 rows each and ok_pct >= 99)
+SELECT venue, asset, COUNT(*) AS rows, ROUND(100.0 * AVG(ok), 2) AS ok_pct
+FROM cex_oi_funding WHERE ts_ms >= (strftime('%s','now') - 86400) * 1000
+GROUP BY venue, asset ORDER BY venue, asset;
+
+-- V6: latest OI per venue in $M, for comparison with Coinglass
+SELECT asset, venue, ROUND(oi_usd / 1e6, 1) AS oi_usd_m, ROUND(oi_base) AS oi_coin,
+       ROUND(funding_8h * 100, 4) AS funding_8h_pct, datetime(ts_ms / 1000, 'unixepoch') AS utc
+FROM cex_oi_funding WHERE ts_ms = (SELECT MAX(ts_ms) FROM cex_oi_funding WHERE ok = 1)
+ORDER BY asset, venue;
+```

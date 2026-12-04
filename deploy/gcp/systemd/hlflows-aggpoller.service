@@ -1,0 +1,27 @@
+[Unit]
+Description=hlflows aggpoller (Binance/Bybit/OKX perp OI and funding, every minute)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=hlflows
+Group=hlflows
+Environment=HLFLOWS_CONFIG=/etc/hlflows/hlflows.toml
+WorkingDirectory=/var/lib/hlflows
+ExecStart=/opt/hlflows-runtime/venv/bin/hlflows aggpoller
+# Its own process, so a crash here can never take the recorder down (spec §6.4).
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=always
+RestartSec=15
+MemoryMax=200M
+Nice=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/hlflows
+
+[Install]
+WantedBy=multi-user.target

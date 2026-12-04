@@ -267,6 +267,27 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (market, ts, lvl)
     ) WITHOUT ROWID;
     """,
+    # 7: aggflows OI/funding poller (aggflows/poller.py, spec §6.4). One row per venue,
+    # asset and poll minute. ok = 0 means at least one call failed: every value is NULL
+    # then, never carried forward from an earlier poll.
+    """
+    CREATE TABLE cex_oi_funding (
+        ts_ms              INTEGER NOT NULL,   -- poll minute, UTC
+        venue              TEXT    NOT NULL,   -- binance | bybit | okx
+        asset              TEXT    NOT NULL,   -- BTC | ETH | SOL | HYPE | ZEC
+        symbol             TEXT    NOT NULL,   -- venue-native symbol
+        mark_price         REAL,
+        oi_base            REAL,               -- coin units
+        oi_usd             REAL,               -- oi_base * mark_price
+        funding_rate       REAL,               -- raw, per interval; + = longs pay shorts
+        funding_interval_h REAL,
+        funding_8h         REAL,               -- funding_rate * 8 / funding_interval_h
+        next_funding_ms    INTEGER,
+        ok                 INTEGER NOT NULL CHECK (ok IN (0, 1)),
+        PRIMARY KEY (venue, asset, ts_ms)
+    ) WITHOUT ROWID;
+    CREATE INDEX cex_oi_funding_asset ON cex_oi_funding (asset, ts_ms);
+    """,
 ]
 
 
@@ -289,14 +310,22 @@ def connect(path: str | Path) -> sqlite3.Connection:
 
 
 def migrate(conn: sqlite3.Connection) -> None:
-    version: int = conn.execute("PRAGMA user_version").fetchone()[0]
-    for i, sql in enumerate(MIGRATIONS[version:], start=version + 1):
+    """Apply pending migrations, one transaction each. Safe when several processes start
+    at once (e.g. recorder and aggpoller after a deploy): the version is re-read under the
+    write lock, so a migration another process just applied is skipped, not re-run."""
+    if conn.execute("PRAGMA user_version").fetchone()[0] >= len(MIGRATIONS):
+        return
+    while True:
         conn.execute("BEGIN IMMEDIATE")
         try:
+            version: int = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version >= len(MIGRATIONS):
+                conn.execute("COMMIT")
+                return
             # executescript would COMMIT our transaction; run statements one by one instead.
-            for stmt in _split_sql(sql):
+            for stmt in _split_sql(MIGRATIONS[version]):
                 conn.execute(stmt)
-            conn.execute(f"PRAGMA user_version = {i}")
+            conn.execute(f"PRAGMA user_version = {version + 1}")
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")

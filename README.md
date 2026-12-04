@@ -144,6 +144,7 @@ What runs on the VM:
 | Unit | When | What |
 |---|---|---|
 | `hlflows-recorder.service` | always (restarts on failure) | `hlflows record` |
+| `hlflows-aggpoller.service` | always (restarts on failure) | `hlflows aggpoller`: Binance/Bybit/OKX perp OI and funding each minute → `cex_oi_funding` (see `docs/aggflows/`) |
 | `hlflows-sync.timer` | hourly at :10 | archive positions older than 3 days to Parquet (their hour-close rounds stay in SQLite for 35 days, for the charts) → `gcloud storage rsync` trades and positions to the bucket → delete local Parquet older than 30 days |
 | `hlflows-dashboard.timer` | every 5 min | rebuild the dashboard page served by Caddy (if set up, see below) |
 | `hlflows-backup.timer` | daily 01:30 UTC | online SQLite backup → gzip → `gs://BUCKET/backups/hlflows-DATE.sqlite.gz` and `latest.sqlite.gz` (dated copies deleted after 14 days) |

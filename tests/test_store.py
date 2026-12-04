@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 
 from hlflows import db, store
 from hlflows.api import types as t
@@ -59,3 +60,40 @@ def test_predicted_fundings_skip_unlisted_venues(conn: sqlite3.Connection) -> No
     rows = conn.execute("SELECT DISTINCT coin FROM predicted_funding").fetchall()
     assert {r[0] for r in rows} == {"BTC", "HYPE"}
     assert conn.execute("SELECT COUNT(*) FROM predicted_funding").fetchone()[0] == n
+
+
+def test_concurrent_migrations_apply_each_step_once(tmp_path: Path) -> None:
+    """Recorder and aggpoller start together after a deploy and both migrate on connect."""
+    import threading
+
+    from hlflows import db as db_mod
+
+    path = tmp_path / "race.sqlite"
+    # An old database: stop at version 6, the state before cex_oi_funding existed.
+    c = sqlite3.connect(path, isolation_level=None)
+    c.execute("PRAGMA journal_mode = WAL")
+    for i, sql in enumerate(db_mod.MIGRATIONS[:6], start=1):
+        for stmt in db_mod._split_sql(sql):
+            c.execute(stmt)
+        c.execute(f"PRAGMA user_version = {i}")
+    c.close()
+
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(4)
+
+    def connect() -> None:
+        try:
+            barrier.wait()
+            db_mod.connect(path).close()
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=connect) for _ in range(4)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert errors == []
+    done = db_mod.connect(path)
+    assert done.execute("PRAGMA user_version").fetchone()[0] == len(db_mod.MIGRATIONS)
+    assert done.execute("SELECT COUNT(*) FROM cex_oi_funding").fetchone()[0] == 0

@@ -162,3 +162,25 @@ BTC = 5.0                         # the dashboard merges whole multiples of it. 
 ETH = 0.25                        # After a change run `hlflows rebuild-footprint`.
 SOL = 0.02
 HYPE = 0.02
+
+[aggflows]                        # cross-exchange flows (aggrflows/spec.md, docs/aggflows/)
+aggr_url = "http://127.0.0.1:3000"  # aggr-server (deploy/aggflows), local only
+poll_interval_s = 60              # `hlflows aggpoller`: Binance/Bybit/OKX perp OI + funding
+poll_timeout_s = 10               # per HTTP call; each call is retried once
+binance_funding_info_s = 3600     # refresh Binance's non-8h funding intervals this often
+                                  # (a symbol can switch to 1h after hitting its cap/floor)
+
+[aggflows.poll_offsets_s]         # seconds after the minute each venue is polled
+binance = 2
+bybit = 5
+okx = 8
+
+# Markets per asset default to docs/aggflows/markets.md (BTC, ETH, SOL, HYPE, ZEC). To
+# override one asset, give all its fields, e.g.:
+# [aggflows.assets.ZEC]
+# reference_market = "BINANCE_FUTURES:zecusdt"
+# spot_cex = ["BINANCE:zecusdt", "COINBASE:ZEC-USD", "OKEX:ZEC-USDT"]
+# perp_cex = ["BINANCE_FUTURES:zecusdt", "BYBIT:ZECUSDT", "OKEX:ZEC-USDT-SWAP"]
+# perp_hl = ["HYPERLIQUID:ZEC"]
+# oi_venues = { binance = "ZECUSDT", bybit = "ZECUSDT", okx = "ZEC-USDT-SWAP", hl = "ZEC" }
+# thin_markets = ["COINBASE:ZEC-USD"]

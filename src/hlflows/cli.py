@@ -180,6 +180,66 @@ def record(
 
 
 @app.command()
+def aggpoller(
+    once: Annotated[
+        bool, typer.Option("--once", help="Poll each venue once now, print the rows, exit")
+    ] = False,
+    duration: Annotated[
+        float | None, typer.Option(help="Stop cleanly after this many seconds (for testing)")
+    ] = None,
+) -> None:
+    """Poll OI and funding on Binance, Bybit and OKX perps every minute (aggflows spec §6).
+
+    Writes table cex_oi_funding; health shows in `hlflows status` as cex:<venue>.
+    Stops cleanly on SIGINT/SIGTERM.
+    """
+    import signal
+
+    from hlflows.aggflows import normalize
+    from hlflows.aggflows.poller import AggPoller, make_client
+    from hlflows.config import AGG_POLL_VENUES
+    from hlflows.timeutil import MINUTE_MS, floor_ms
+
+    cfg = _config()
+
+    async def go() -> None:
+        conn = db.connect(cfg.storage.db_path)
+        async with make_client() as client:
+            poller = AggPoller(cfg.aggflows, conn, client)
+            if once:
+                ts = floor_ms(now_ms(), MINUTE_MS)
+                table = Table(title=f"cex_oi_funding @ {fmt_ms(ts)} UTC", title_justify="left")
+                for col in ("venue", "asset", "symbol", "mark", "OI coin", "OI $M",
+                            "rate", "int h", "8h %", "next (UTC)", "ok"):  # fmt: skip
+                    table.add_column(
+                        col, justify="left" if col in ("venue", "asset", "symbol") else "right"
+                    )
+                for venue in AGG_POLL_VENUES:
+                    for r in await poller.poll_once(venue, ts):
+                        q = r.quote
+                        if q is None:
+                            table.add_row(r.venue, r.asset, r.symbol, *["-"] * 7, "0")
+                            continue
+                        f8 = normalize.funding_8h(q.funding_rate, q.funding_interval_h)
+                        usd = normalize.oi_usd(q.oi_base, q.mark_price)
+                        table.add_row(
+                            r.venue, r.asset, r.symbol, f"{q.mark_price:,.2f}",
+                            f"{q.oi_base:,.0f}", f"{usd / 1e6:,.1f}", f"{q.funding_rate:.6f}",
+                            f"{q.funding_interval_h:g}", f"{f8 * 100:.4f}",
+                            fmt_ms(q.next_funding_ms)[11:], "1",
+                        )  # fmt: skip
+                console.print(table)
+                return
+            loop = asyncio.get_running_loop()
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                loop.add_signal_handler(sig, poller.request_stop)
+            await poller.run(duration)
+
+    logging.getLogger("hlflows").setLevel(logging.INFO)
+    asyncio.run(go())
+
+
+@app.command()
 def status() -> None:
     """Recorder health: streams, last updates, open gaps, rate-limit headroom, disk."""
     cfg = _config()
