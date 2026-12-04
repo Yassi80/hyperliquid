@@ -1,0 +1,21 @@
+# aggr-server (https://github.com/Tucsky/aggr-server), pinned to commit aed6102 by
+# setup-aggflows.sh. Our own image instead of upstream docker/Dockerfile, which bakes
+# config.json into the image; ours is mounted read-only at /app/config.json.
+#
+# Two stages: utf-8-validate (a dependency of `websocket`) is a native addon that npm
+# compiles with node-gyp, which needs python3/make/g++. Those stay in the builder; the
+# runtime image is plain node:20-slim with the built node_modules copied in.
+FROM node:20-slim AS builder
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 make g++ \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY aggr-server/package*.json ./
+RUN npm ci --omit=dev
+
+FROM node:20-slim
+WORKDIR /app
+COPY --from=builder /app/node_modules ./node_modules
+COPY aggr-server/ ./
+ENV NODE_ENV=production
+CMD ["node", "index.js"]

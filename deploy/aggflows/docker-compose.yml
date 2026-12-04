@@ -1,0 +1,40 @@
+# aggflows collection: aggr-server (multi-exchange trade bars) + InfluxDB 1.8 behind it.
+# Lives in /opt/aggflows on the VM (setup-aggflows.sh); config in /etc/aggflows, data in
+# /var/lib/aggflows. Both ports bind to 127.0.0.1 only: nothing listens publicly.
+# For a local test run, point AGGFLOWS_DATA / AGGFLOWS_CONF somewhere else (see README).
+name: aggflows
+
+services:
+  influx:
+    image: influxdb:1.8.10
+    restart: unless-stopped
+    ports: ["127.0.0.1:8086:8086"]
+    environment:
+      INFLUXDB_REPORTING_DISABLED: "true"
+      INFLUXDB_DATA_INDEX_VERSION: tsi1        # disk-based index: steadier memory than inmem
+      INFLUXDB_HTTP_LOG_ENABLED: "false"       # one log line per write/query otherwise
+      INFLUXDB_DATA_QUERY_LOG_ENABLED: "false"
+    volumes:
+      - ${AGGFLOWS_DATA:-/var/lib/aggflows}/influx:/var/lib/influxdb
+    healthcheck:
+      test: ["CMD", "influx", "-execute", "SHOW DATABASES"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    mem_limit: 1g
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "3" } }
+
+  aggr:
+    build: { context: ., dockerfile: Dockerfile.aggr }
+    image: aggflows-aggr:aed6102
+    restart: unless-stopped
+    depends_on:
+      influx: { condition: service_healthy }
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      NODE_OPTIONS: --max-old-space-size=768   # stay under the 1 GB container limit
+    volumes:
+      - ${AGGFLOWS_CONF:-/etc/aggflows}/aggr.config.json:/app/config.json:ro
+      - ${AGGFLOWS_DATA:-/var/lib/aggflows}/aggr-products:/app/products
+    mem_limit: 1g
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "3" } }

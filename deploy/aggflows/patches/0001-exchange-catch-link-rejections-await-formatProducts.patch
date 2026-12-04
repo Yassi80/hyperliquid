@@ -1,0 +1,30 @@
+diff --git a/src/exchange.js b/src/exchange.js
+index a1806af..4c429ab 100644
+--- a/src/exchange.js
++++ b/src/exchange.js
+@@ -712,12 +712,12 @@ class Exchange extends EventEmitter {
+     }
+ 
+     for (let pair of pairs) {
+-      try {
+-        this.link(pair)
+-      } catch (error) {
++      // link() is async: a pair mismatch arrives as a rejected promise, which a plain
++      // try/catch never sees (it crashed the whole process as an unhandled rejection).
++      this.link(pair).catch(error => {
+         console.error(error.message)
+         // pair mismatch
+-      }
++      })
+     }
+   }
+ 
+@@ -745,7 +745,7 @@ class Exchange extends EventEmitter {
+         }
+ 
+         if (rawProducts) {
+-          formatedProducts = this.formatProducts(rawProducts) || []
++          formatedProducts = (await this.formatProducts(rawProducts)) || []
+ 
+           await saveProducts(this.id, formatedProducts)
+         }

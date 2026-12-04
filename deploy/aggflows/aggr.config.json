@@ -1,0 +1,26 @@
+{
+  "port": 3000,
+  "api": true,
+  "collect": true,
+  "storage": ["influx"],
+  "influxHost": "influx",
+  "influxPort": 8086,
+  "influxRetentionPerTimeframe": 50000,
+  "debug": true,
+  "pairs": [
+    "BINANCE:btcusdt", "COINBASE:BTC-USD", "OKEX:BTC-USDT", "BYBIT:BTCUSDT-SPOT",
+    "BINANCE_FUTURES:btcusdt", "BYBIT:BTCUSDT", "OKEX:BTC-USDT-SWAP", "HYPERLIQUID:BTC",
+
+    "BINANCE:ethusdt", "COINBASE:ETH-USD", "OKEX:ETH-USDT", "BYBIT:ETHUSDT-SPOT",
+    "BINANCE_FUTURES:ethusdt", "BYBIT:ETHUSDT", "OKEX:ETH-USDT-SWAP", "HYPERLIQUID:ETH",
+
+    "BINANCE:solusdt", "COINBASE:SOL-USD", "OKEX:SOL-USDT", "BYBIT:SOLUSDT-SPOT",
+    "BINANCE_FUTURES:solusdt", "BYBIT:SOLUSDT", "OKEX:SOL-USDT-SWAP", "HYPERLIQUID:SOL",
+
+    "BINANCE:hypeusdt", "COINBASE:HYPE-USD", "OKEX:HYPE-USDT", "BYBIT:HYPEUSDT-SPOT",
+    "BINANCE_FUTURES:hypeusdt", "BYBIT:HYPEUSDT", "OKEX:HYPE-USDT-SWAP", "HYPERLIQUID:HYPE",
+
+    "BINANCE:zecusdt", "COINBASE:ZEC-USD", "OKEX:ZEC-USDT",
+    "BINANCE_FUTURES:zecusdt", "BYBIT:ZECUSDT", "OKEX:ZEC-USDT-SWAP", "HYPERLIQUID:ZEC"
+  ]
+}

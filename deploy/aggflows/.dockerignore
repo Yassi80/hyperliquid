@@ -1,0 +1,8 @@
+# Build context is the compose dir; only aggr-server/ (minus git and local installs) is needed.
+*
+!Dockerfile.aggr
+!aggr-server/
+aggr-server/.git
+aggr-server/node_modules
+aggr-server/products
+aggr-server/config.json

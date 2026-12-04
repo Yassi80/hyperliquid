@@ -1,0 +1,48 @@
+diff --git a/src/exchanges/bybit.js b/src/exchanges/bybit.js
+index 5b5beb7..1e62e28 100644
+--- a/src/exchanges/bybit.js
++++ b/src/exchanges/bybit.js
+@@ -17,9 +17,9 @@ class Bybit extends Exchange {
+ 
+     this.endpoints = {
+       PRODUCTS: [
+-        'https://api.bybit.com/v5/market/instruments-info?category=spot', // BTCUSDT -> BTCUSDT-SPOT
+-        'https://api.bybit.com/v5/market/instruments-info?category=linear', // BTCUSDT, BTCPERP, BTC-03NOV23
+-        'https://api.bybit.com/v5/market/instruments-info?category=inverse' // BTCUSD, BTCUSDH24
++        'https://api.bybit.com/v5/market/instruments-info?category=spot&limit=1000', // BTCUSDT -> BTCUSDT-SPOT
++        'https://api.bybit.com/v5/market/instruments-info?category=linear&limit=1000', // BTCUSDT, BTCPERP, BTC-03NOV23
++        'https://api.bybit.com/v5/market/instruments-info?category=inverse&limit=1000' // BTCUSD, BTCUSDH24
+       ]
+     }
+ 
+@@ -36,14 +36,28 @@ class Bybit extends Exchange {
+     }
+   }
+ 
+-  formatProducts(response) {
++  async formatProducts(response) {
+     const products = []
+     const types = {}
+ 
+     for (let data of response) {
+       const type = ['spot', 'linear', 'inverse'][response.indexOf(data)]
++      const list = data.result.list.slice()
++
++      // instruments-info is paginated (max 1000 per page); follow nextPageCursor so
++      // symbols past the first page (e.g. linear SOLUSDT, ZECUSDT) are not dropped.
++      let cursor = data.result.nextPageCursor
++      while (cursor) {
++        const page = (
++          await axios.get(
++            `https://api.bybit.com/v5/market/instruments-info?category=${type}&limit=1000&cursor=${cursor}`
++          )
++        ).data
++        list.push(...page.result.list)
++        cursor = page.result.nextPageCursor
++      }
+ 
+-      for (const product of data.result.list) {
++      for (const product of list) {
+         const symbol = `${product.symbol}${type === 'spot' ? '-SPOT' : ''}`
+ 
+         products.push(symbol)
