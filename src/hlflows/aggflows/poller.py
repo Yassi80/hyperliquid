@@ -1,5 +1,5 @@
-"""`hlflows aggpoller`: OI and funding from Binance, Bybit and OKX perps, once a minute
-(spec §6). Hyperliquid is not polled here: its OI and funding come from the recorder.
+"""`hlflows aggpoller`: OI and funding from Binance, Bybit, OKX and Bitget perps, once a
+minute (spec §6). Hyperliquid is not polled here: its OI and funding come from the recorder.
 
 Each venue runs its own loop at its offset within the minute, so a slow or failing venue
 never delays or blocks the others. Every (venue, asset) pair gets a row per poll minute:
@@ -137,6 +137,10 @@ class AggPoller:
 
             def fetch(s: str) -> Awaitable[VenueQuote]:
                 return venues.fetch_okx(self.http, s)
+        elif venue == "bitget":
+
+            def fetch(s: str) -> Awaitable[VenueQuote]:
+                return venues.fetch_bitget(self.http, s)
         else:
             raise ValueError(f"unknown venue {venue!r}")
 

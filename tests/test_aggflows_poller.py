@@ -14,7 +14,7 @@ import pytest
 from hlflows.aggflows import normalize, venues
 from hlflows.aggflows.poller import AggPoller, make_client
 from hlflows.aggflows.venues import VenueError
-from hlflows.config import AggflowsConfig, Config
+from hlflows.config import AGG_POLL_VENUES, AggflowsConfig, Config
 from tests.conftest import fixture_json
 
 # ------------------------------------------------------------------ V5: normalisation
@@ -118,6 +118,33 @@ def test_parse_okx_error_code() -> None:
                          cex("okx_mark-price_BTC-USDT-SWAP"), "BTC-USDT-SWAP")  # fmt: skip
 
 
+def test_parse_bitget() -> None:
+    t, f = cex("bitget_ticker_BTCUSDT"), cex("bitget_current-fund-rate_BTCUSDT")
+    q = venues.parse_bitget(t, f, "BTCUSDT")
+    assert q.oi_base == float(t["data"][0]["holdingAmount"])  # coin units
+    assert q.mark_price == float(t["data"][0]["markPrice"])
+    assert q.funding_rate == float(f["data"][0]["fundingRate"])
+    assert q.funding_interval_h == 8 and q.next_funding_ms == int(f["data"][0]["nextUpdate"])
+    # HYPE settles every 4h on Bitget (recorded 2026-12-06).
+    hype = _for_symbol(t, "BTCUSDT", "HYPEUSDT")
+    q = venues.parse_bitget(hype, cex("bitget_current-fund-rate_HYPEUSDT"), "HYPEUSDT")
+    assert q.funding_interval_h == 4
+    assert normalize.funding_8h(q.funding_rate, 4) == pytest.approx(2 * q.funding_rate)
+
+
+def test_parse_bitget_errors() -> None:
+    err = {"code": "40034", "msg": "Parameter NOPEUSDT does not exist", "data": None}
+    with pytest.raises(VenueError, match="40034"):
+        venues.parse_bitget(err, cex("bitget_current-fund-rate_BTCUSDT"), "NOPEUSDT")
+    with pytest.raises(VenueError, match="not in response"):
+        venues.parse_bitget(cex("bitget_ticker_BTCUSDT"),
+                            cex("bitget_current-fund-rate_BTCUSDT"), "ETHUSDT")  # fmt: skip
+    bad = cex("bitget_current-fund-rate_BTCUSDT")
+    bad["data"][0]["fundingRateInterval"] = "0"
+    with pytest.raises(VenueError, match="positive"):
+        venues.parse_bitget(cex("bitget_ticker_BTCUSDT"), bad, "BTCUSDT")
+
+
 # ------------------------------------------------------------------ fake venues
 
 
@@ -147,6 +174,10 @@ class FakeVenues:
         if path == "/v5/market/tickers":
             return httpx.Response(200, json=_for_symbol(
                 cex("bybit_tickers_BTCUSDT"), "BTCUSDT", q["symbol"]))  # fmt: skip
+        if path.startswith("/api/v2/mix/market/"):
+            name = path.rsplit("/", 1)[1]
+            return httpx.Response(200, json=_for_symbol(
+                cex(f"bitget_{name}_BTCUSDT"), "BTCUSDT", q["symbol"]))  # fmt: skip
         if path.startswith("/api/v5/public/"):
             name = path.rsplit("/", 1)[1]
             return httpx.Response(200, json=_for_symbol(
@@ -181,16 +212,17 @@ TS = 1_796_400_000_000  # a minute boundary
 
 async def test_one_round_all_venues(conn: sqlite3.Connection, no_sleep: list[float]) -> None:
     p = _poller(conn, FakeVenues())
-    for v in ("binance", "bybit", "okx"):
+    for v in AGG_POLL_VENUES:
         await p.poll_once(v, TS)
     rows = conn.execute("SELECT * FROM cex_oi_funding").fetchall()
-    assert len(rows) == 15 and all(r["ok"] == 1 and r["ts_ms"] == TS for r in rows)
+    assert len(rows) == 20 and all(r["ok"] == 1 and r["ts_ms"] == TS for r in rows)
     for r in rows:
         assert r["oi_usd"] == pytest.approx(r["oi_base"] * r["mark_price"])
         assert r["funding_8h"] == pytest.approx(r["funding_rate"] * 8 / r["funding_interval_h"])
     hype = {r["asset"]: r for r in _rows(conn, "binance")}["HYPE"]
     assert hype["funding_interval_h"] == 4  # from fundingInfo
     assert {r["symbol"] for r in _rows(conn, "okx")} >= {"ZEC-USDT-SWAP", "HYPE-USDT-SWAP"}
+    assert {r["symbol"] for r in _rows(conn, "bitget")} >= {"ZECUSDT", "HYPEUSDT"}
     st = conn.execute("SELECT * FROM stream_state WHERE stream = 'cex:okx'").fetchone()
     assert st["count"] == 5 and st["last_ok_ts"] == TS and st["detail"] == "5/5 ok"
     assert no_sleep == []
@@ -202,14 +234,15 @@ async def test_failing_venue_writes_null_rows_and_spares_the_others(
     fake = FakeVenues()
     fake.fail["www.okx.com"] = lambda r: httpx.Response(503, text="maintenance")
     p = _poller(conn, fake)
-    for v in ("binance", "bybit", "okx"):
+    for v in AGG_POLL_VENUES:
         await p.poll_once(v, TS)
     okx = _rows(conn, "okx")
     assert len(okx) == 5 and all(r["ok"] == 0 for r in okx)
     for col in ("mark_price", "oi_base", "oi_usd", "funding_rate", "funding_8h",
                 "funding_interval_h", "next_funding_ms"):  # fmt: skip
         assert all(r[col] is None for r in okx), col
-    assert all(r["ok"] == 1 for r in _rows(conn, "binance") + _rows(conn, "bybit"))
+    others = _rows(conn, "binance") + _rows(conn, "bybit") + _rows(conn, "bitget")
+    assert len(others) == 15 and all(r["ok"] == 1 for r in others)
     st = conn.execute("SELECT * FROM stream_state WHERE stream = 'cex:okx'").fetchone()
     assert st["count"] == 0 and st["last_ok_ts"] is None and "503" in st["detail"]
     # Exactly one retry per call: 3 calls x 5 assets x 2 attempts.
@@ -274,6 +307,16 @@ def test_next_run_aligns_to_minute_plus_offset(conn: sqlite3.Connection) -> None
     assert p._next_run("bybit", TS) == TS + 5_000
     assert p._next_run("bybit", TS + 5_000) == TS + 65_000
     assert p._next_run("okx", TS + 7_999) == TS + 8_000
+    assert p._next_run("bitget", TS + 9_000) == TS + 11_000
+
+
+def test_poll_offsets_default_for_a_venue_the_config_lacks() -> None:
+    # An hlflows.toml written before Bitget was added lists only the first three venues.
+    cfg = Config()
+    cfg.aggflows.poll_offsets_s = {"binance": 1.0, "bybit": 5.0, "okx": 8.0}
+    cfg.validate()
+    assert cfg.aggflows.poll_offsets_s == {"binance": 1.0, "bybit": 5.0, "okx": 8.0,
+                                           "bitget": 11.0}  # fmt: skip
 
 
 def test_ok_constraint(conn: sqlite3.Connection) -> None:
@@ -289,10 +332,11 @@ def test_default_config_covers_the_five_assets() -> None:
     assert set(a) == {"BTC", "ETH", "SOL", "HYPE", "ZEC"}
     assert a["HYPE"].reference_market == "HYPERLIQUID:HYPE" and a["HYPE"].spot_hl == "HYPE/spot"
     assert "BYBIT:ZECUSDT-SPOT" not in a["ZEC"].spot_cex
-    assert a["BTC"].oi_venues == {"binance": "BTCUSDT", "bybit": "BTCUSDT",
-                                  "okx": "BTC-USDT-SWAP", "hl": "BTC"}  # fmt: skip
+    assert a["BTC"].oi_venues == {"binance": "BTCUSDT", "bybit": "BTCUSDT", "okx": "BTC-USDT-SWAP",
+                                  "bitget": "BTCUSDT", "hl": "BTC"}  # fmt: skip
+    assert "KRAKEN:XBT/USD" in a["BTC"].spot_cex and "KRAKEN:ETH/USD" in a["ETH"].spot_cex
     n = sum(len(x.spot_cex) + len(x.perp_cex) + len(x.perp_hl) for x in a.values())
-    assert n == 39  # = deploy/aggflows/aggr.config.json
+    assert n == 64  # = deploy/aggflows/aggr.config.json
 
 
 def test_default_markets_match_the_aggr_server_config() -> None:

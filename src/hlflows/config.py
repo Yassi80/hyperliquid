@@ -218,8 +218,10 @@ class FootprintConfig(msgspec.Struct, forbid_unknown_fields=True):
     keep_days: int = 35  # `hlflows maintain` deletes stored footprint older than this
 
 
-AGG_POLL_VENUES = ("binance", "bybit", "okx")  # polled by `hlflows aggpoller`
+AGG_POLL_VENUES = ("binance", "bybit", "okx", "bitget")  # polled by `hlflows aggpoller`
 AGG_OI_VENUES = (*AGG_POLL_VENUES, "hl")  # hl comes from the recorder's own tables
+# Seconds after the minute each venue is polled (defaults for aggflows.poll_offsets_s).
+AGG_POLL_OFFSETS_S = {"binance": 2.0, "bybit": 5.0, "okx": 8.0, "bitget": 11.0}
 
 
 class AggAssetConfig(msgspec.Struct, forbid_unknown_fields=True):
@@ -230,7 +232,7 @@ class AggAssetConfig(msgspec.Struct, forbid_unknown_fields=True):
     spot_cex: list[str]
     perp_cex: list[str]
     perp_hl: list[str]
-    # venue -> venue-native symbol for OI/funding (binance, bybit, okx, hl)
+    # venue -> venue-native symbol for OI/funding (binance, bybit, okx, bitget, hl)
     oi_venues: dict[str, str]
     spot_hl: str = ""  # an hlflows market id (e.g. "HYPE/spot") from the existing recorder
     thin_markets: list[str] = msgspec.field(default_factory=list)
@@ -244,15 +246,25 @@ def _agg_asset(coin: str, ref: str, coinbase: bool = True, bybit_spot: bool = Tr
         spot.insert(1, f"COINBASE:{coin}-USD")
     if bybit_spot:
         spot.append(f"BYBIT:{coin}USDT-SPOT")
+    # Added 2026-12-06 (docs/aggflows/markets.md): Binance USDC, Bitget, Kraken (BTC is XBT).
+    kraken = "XBT" if coin == "BTC" else coin
+    spot += [f"BINANCE:{lo}usdc", f"BITGET:{coin}USDT-SPOT", f"KRAKEN:{kraken}/USD"]
     return AggAssetConfig(
         reference_market=ref,
         spot_cex=spot,
-        perp_cex=[f"BINANCE_FUTURES:{lo}usdt", f"BYBIT:{coin}USDT", f"OKEX:{coin}-USDT-SWAP"],
+        perp_cex=[
+            f"BINANCE_FUTURES:{lo}usdt",
+            f"BYBIT:{coin}USDT",
+            f"OKEX:{coin}-USDT-SWAP",
+            f"BINANCE_FUTURES:{lo}usdc",
+            f"BITGET:{coin}USDT",
+        ],
         perp_hl=[f"HYPERLIQUID:{coin}"],
         oi_venues={
             "binance": f"{coin}USDT",
             "bybit": f"{coin}USDT",
             "okx": f"{coin}-USDT-SWAP",
+            "bitget": f"{coin}USDT",
             "hl": coin,
         },
         spot_hl=spot_hl,
@@ -280,7 +292,7 @@ class AggflowsConfig(msgspec.Struct, forbid_unknown_fields=True):
     poll_timeout_s: float = 10.0  # per HTTP call; each call is retried once
     # Seconds after the minute each venue is polled, so they don't all fire at once.
     poll_offsets_s: dict[str, float] = msgspec.field(
-        default_factory=lambda: {"binance": 2.0, "bybit": 5.0, "okx": 8.0}
+        default_factory=lambda: dict(AGG_POLL_OFFSETS_S)
     )
     # Binance lists non-8h funding intervals in /fapi/v1/fundingInfo; refreshed this often.
     binance_funding_info_s: float = 3600.0
@@ -356,10 +368,12 @@ class Config(msgspec.Struct, forbid_unknown_fields=True):
         unknown = set(agg.dashboard_assets) - set(agg.assets)
         if unknown:
             raise ValueError(f"aggflows.dashboard_assets: unknown assets {sorted(unknown)}")
+        # A config written before a venue was added lacks its offset: use the default.
+        agg.poll_offsets_s = {**AGG_POLL_OFFSETS_S, **agg.poll_offsets_s}
         bad = set(agg.poll_offsets_s) - set(AGG_POLL_VENUES)
         if bad or any(not 0 <= v < agg.poll_interval_s for v in agg.poll_offsets_s.values()):
-            raise ValueError("aggflows.poll_offsets_s: venues binance/bybit/okx, 0 <= offset < "
-                             "poll_interval_s")  # fmt: skip
+            raise ValueError(f"aggflows.poll_offsets_s: venues {'/'.join(AGG_POLL_VENUES)}, "
+                             "0 <= offset < poll_interval_s")  # fmt: skip
         if not 0 < 2 * agg.poll_timeout_s < agg.poll_interval_s:
             raise ValueError("aggflows.poll_timeout_s: two attempts must fit in poll_interval_s")
 

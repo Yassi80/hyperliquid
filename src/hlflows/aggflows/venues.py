@@ -1,4 +1,5 @@
-"""Public OI/funding endpoints of Binance USDⓈ-M, Bybit linear and OKX swaps (spec §6.1).
+"""Public OI/funding endpoints of Binance USDⓈ-M, Bybit linear, OKX swaps (spec §6.1) and
+Bitget USDT-M futures (added 2026-12-06).
 
 Parsers are pure functions over the decoded JSON and raise VenueError on anything
 unexpected, so a changed response shows up as an ok = 0 row, never as a wrong number.
@@ -19,6 +20,7 @@ log = logging.getLogger(__name__)
 BINANCE = "https://fapi.binance.com"
 BYBIT = "https://api.bybit.com"
 OKX = "https://www.okx.com"
+BITGET = "https://api.bitget.com"
 HOUR_MS = 3_600_000
 RETRY_AFTER_CAP_S = 20.0  # never wait longer than this on a 429 within one poll
 _sleep = asyncio.sleep  # retry waits; tests replace it
@@ -131,6 +133,31 @@ def parse_okx(open_interest: Any, funding_rate: Any, mark_price: Any, inst_id: s
     )
 
 
+# ---------------------------------------------------------------- Bitget USDT-M
+
+
+def _bitget_one(resp: Any, symbol: str, what: str) -> dict[str, Any]:
+    if resp.get("code") != "00000":
+        raise VenueError(f"bitget {what}: code {resp.get('code')} {resp.get('msg')!r}")
+    rows = [x for x in resp.get("data") or [] if x.get("symbol") == symbol]
+    if len(rows) != 1:
+        raise VenueError(f"bitget {what}: {symbol} not in response")
+    row: dict[str, Any] = rows[0]
+    return row
+
+
+def parse_bitget(ticker: Any, funding: Any, symbol: str) -> VenueQuote:
+    t = _bitget_one(ticker, symbol, "ticker")
+    f = _bitget_one(funding, symbol, "current-fund-rate")
+    return VenueQuote(
+        mark_price=_positive(_num(t, "markPrice"), "markPrice"),
+        oi_base=_num(t, "holdingAmount"),  # coin units (= /open-interest `size`)
+        funding_rate=_num(f, "fundingRate"),  # the rate of the period now running
+        funding_interval_h=_positive(_num(f, "fundingRateInterval"), "fundingRateInterval"),
+        next_funding_ms=int(_num(f, "nextUpdate")),
+    )
+
+
 # ---------------------------------------------------------------- HTTP
 
 
@@ -204,3 +231,12 @@ async def fetch_okx(http: VenueHttp, inst_id: str) -> VenueQuote:
         http.get(f"{OKX}/api/v5/public/mark-price", {"instType": "SWAP", "instId": inst_id}),
     )
     return parse_okx(oi, fr, mp, inst_id)
+
+
+async def fetch_bitget(http: VenueHttp, symbol: str) -> VenueQuote:
+    p = {"symbol": symbol, "productType": "USDT-FUTURES"}
+    ticker, funding = await asyncio.gather(
+        http.get(f"{BITGET}/api/v2/mix/market/ticker", p),
+        http.get(f"{BITGET}/api/v2/mix/market/current-fund-rate", p),
+    )
+    return parse_bitget(ticker, funding, symbol)

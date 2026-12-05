@@ -1,0 +1,131 @@
+diff --git a/src/exchanges/binance.js b/src/exchanges/binance.js
+index fcfefe9..3d4a4f5 100644
+--- a/src/exchanges/binance.js
++++ b/src/exchanges/binance.js
+@@ -96,31 +96,46 @@ class Binance extends Exchange {
+   }
+ 
+   getMissingTrades(range, totalRecovered = 0) {
++    // aggflows patch 0004: after the first page (by time), page by aggregate trade id
++    // (fromId). With startTime=<last ts + 1>, every aggTrade of the page's last millisecond
++    // beyond the 1000-trade limit was skipped (0-3% of BTCUSDT volume per recovered minute).
++    if (range.start === undefined) {
++      range.start = range.from
++    }
+     const startTime = range.from
+     const below1HEndTime = Math.min(range.to, startTime + 1000 * 60 * 60)
+ 
+-    const endpoint = `https://data-api.binance.vision/api/v3/aggTrades?symbol=${range.pair.toUpperCase()}&startTime=${
+-      startTime + 1
+-    }&endTime=${below1HEndTime}&limit=1000`
++    const endpoint =
++      range.cursor !== undefined
++        ? `https://data-api.binance.vision/api/v3/aggTrades?symbol=${range.pair.toUpperCase()}&fromId=${range.cursor}&limit=1000`
++        : `https://data-api.binance.vision/api/v3/aggTrades?symbol=${range.pair.toUpperCase()}&startTime=${
++            startTime + 1
++          }&endTime=${below1HEndTime}&limit=1000`
+ 
+     return axios
+       .get(endpoint)
+       .then(response => {
+         if (response.data.length) {
+-          const trades = response.data.map(trade => ({
+-            ...this.formatTrade(trade, range.pair),
+-            count: trade.l - trade.f + 1,
+-            timestamp: trade.T
+-          }))
+-
+-          this.emitTrades(null, trades)
+-
+-          totalRecovered += trades.length
+-          range.from = trades[trades.length - 1].timestamp
++          const page = response.data
++          range.cursor = page[page.length - 1].a + 1
++          const trades = page
++            .filter(trade => trade.T > range.start && trade.T < range.to)
++            .map(trade => ({
++              ...this.formatTrade(trade, range.pair),
++              count: trade.l - trade.f + 1,
++              timestamp: trade.T
++            }))
++
++          if (trades.length) {
++            this.emitTrades(null, trades)
++
++            totalRecovered += trades.length
++            range.from = trades[trades.length - 1].timestamp
++          }
+ 
+           const remainingMissingTime = range.to - range.from
+ 
+-          if (remainingMissingTime > 1000) {
++          if (page.length === 1000 && page[page.length - 1].T < range.to) {
+             console.log(
+               `[${this.id}.recoverMissingTrades] +${trades.length} ${
+                 range.pair
+diff --git a/src/exchanges/binance_futures.js b/src/exchanges/binance_futures.js
+index caff3a4..150f71d 100644
+--- a/src/exchanges/binance_futures.js
++++ b/src/exchanges/binance_futures.js
+@@ -207,8 +207,17 @@ class BinanceFutures extends Exchange {
+   }
+ 
+   getMissingTrades(range, totalRecovered = 0) {
++    // aggflows patch 0004: after the first page (by time), page by aggregate trade id
++    // (fromId). With startTime=<last ts + 1>, every aggTrade of the page's last millisecond
++    // beyond the 1000-trade limit was skipped (0-3% of BTCUSDT volume per recovered minute).
++    if (range.start === undefined) {
++      range.start = range.from
++    }
+     const startTime = range.from
+-    let endpoint = `?symbol=${range.pair.toUpperCase()}&startTime=${startTime + 1}&endTime=${range.to}&limit=1000`
++    let endpoint =
++      range.cursor !== undefined
++        ? `?symbol=${range.pair.toUpperCase()}&fromId=${range.cursor}&limit=1000`
++        : `?symbol=${range.pair.toUpperCase()}&startTime=${startTime + 1}&endTime=${range.to}&limit=1000`
+ 
+     if (this.dapi[range.pair]) {
+       endpoint = 'https://dapi.binance.com/dapi/v1/aggTrades' + endpoint
+@@ -220,8 +229,10 @@ class BinanceFutures extends Exchange {
+       .get(endpoint)
+       .then(response => {
+         if (response.data.length) {
+-          const trades = response.data
+-            .filter(trade => trade.T > range.from && trade.T < range.to)
++          const page = response.data
++          range.cursor = page[page.length - 1].a + 1
++          const trades = page
++            .filter(trade => trade.T > range.start && trade.T < range.to)
+             .map(trade => ({
+               ...this.formatTrade(trade, range.pair),
+               count: trade.l - trade.f + 1
+@@ -236,7 +247,7 @@ class BinanceFutures extends Exchange {
+ 
+           const remainingMissingTime = range.to - range.from
+ 
+-          if (trades.length) {
++          if (page.length === 1000 && page[page.length - 1].T < range.to) {
+             console.log(
+               `[${this.id}.recoverMissingTrades] +${trades.length} ${range.pair
+               } ... but theres more (${getHms(remainingMissingTime)} remaining)`
+@@ -256,6 +267,20 @@ class BinanceFutures extends Exchange {
+         return totalRecovered
+       })
+       .catch(err => {
++        // aggflows patch 0004: aggTrades costs weight 20 of 2400/min, so a long recovery hits
++        // 429; wait as told and resume from the cursor instead of dropping the rest.
++        const status = err.response && err.response.status
++        if (status === 429 && (range.retries || 0) < 5) {
++          range.retries = (range.retries || 0) + 1
++          const wait = (+(err.response.headers || {})['retry-after'] || 30) * 1000
++          console.warn(
++            `[${this.id}] 429 while recovering ${range.pair}, retry ${range.retries}/5 in ${wait / 1000}s`
++          )
++          return new Promise(resolve => setTimeout(resolve, wait)).then(() =>
++            this.getMissingTrades(range, totalRecovered)
++          )
++        }
++
+         console.error(
+           `[${this.id}] failed to get missing trades on ${range.pair}`,
+           err.message

@@ -1,0 +1,55 @@
+diff --git a/src/exchanges/okex.js b/src/exchanges/okex.js
+index b680d10..ee7b62b 100644
+--- a/src/exchanges/okex.js
++++ b/src/exchanges/okex.js
+@@ -281,7 +281,17 @@ class Okex extends Exchange {
+       }
+     }
+ 
+-    const endpoint = `https://www.okx.com/api/v5/market/history-trades?instId=${range.pair}&type=2&limit=100&after=${range.to}`
++    // aggflows patch 0003: page by tradeId (type=1), not by timestamp. One taker order fills
++    // many makers in the same millisecond; with after=<oldest ts> every fill of that
++    // millisecond beyond the 100-trade page was skipped (~20% of BTC-USDT-SWAP volume).
++    // The first page is still by timestamp (fills before the reconnect); trades are kept
++    // while range.from < ts < the range's original end.
++    if (range.end === undefined) {
++      range.end = range.to
++    }
++    const endpoint = range.cursor
++      ? `https://www.okx.com/api/v5/market/history-trades?instId=${range.pair}&type=1&limit=100&after=${range.cursor}`
++      : `https://www.okx.com/api/v5/market/history-trades?instId=${range.pair}&type=2&limit=100&after=${range.end}`
+ 
+     try {
+       const response = await this.retryWithDelay(
+@@ -291,15 +301,19 @@ class Okex extends Exchange {
+         range
+       )
+ 
+-      if (response.data.data.length) {
+-        const trades = response.data.data
++      const page = response.data.data
++
++      if (page.length) {
++        const trades = page
+           .filter(
+             trade =>
+               Number(trade.ts) > range.from &&
+-              Number(trade.ts) < range.to
++              Number(trade.ts) < range.end
+           )
+           .map(trade => this.formatTrade(trade))
+ 
++        range.cursor = page[page.length - 1].tradeId
++
+         if (trades.length) {
+           this.emitTrades(null, trades)
+           totalRecovered += trades.length
+@@ -308,7 +322,7 @@ class Okex extends Exchange {
+ 
+         const remainingMissingTime = range.to - range.from
+ 
+-        if (trades.length) {
++        if (Number(page[page.length - 1].ts) > range.from) {
+           console.log(
+             `[${this.id}.recoverMissingTrades] +${trades.length} ${range.pair
+             } ... but there's more (${getHms(remainingMissingTime)} remaining)`

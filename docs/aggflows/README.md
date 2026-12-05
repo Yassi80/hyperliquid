@@ -7,8 +7,8 @@ liquidations, OI and funding. Spec: `aggrflows/spec.md`. Other docs here:
 
 | Piece | Where | Runs as |
 |---|---|---|
-| aggr-server + InfluxDB 1.8 (trade bars for 39 markets) | `deploy/aggflows/` | Docker Compose in `/opt/aggflows` |
-| OI/funding poller (Binance, Bybit, OKX) | `src/hlflows/aggflows/poller.py` | `hlflows-aggpoller.service` → table `cex_oi_funding` |
+| aggr-server + InfluxDB 1.8 (trade bars for 64 markets) | `deploy/aggflows/` | Docker Compose in `/opt/aggflows` |
+| OI/funding poller (Binance, Bybit, OKX, Bitget) | `src/hlflows/aggflows/poller.py` | `hlflows-aggpoller.service` → table `cex_oi_funding` |
 | Interface (the only reader of both) | `src/hlflows/aggflows/interface.py` | library + `hlflows agg …` |
 
 ## The interface
@@ -113,13 +113,20 @@ card says so and still draws OI and funding (they come from the database).
   - Spot venues have none by nature.
   - Use liquidations for direction and relative size, not absolute totals vs Coinglass.
 - **History starts at go-live:** trade bars from 2026-12-04 16:32 UTC, OI/funding from
-  17:23 UTC.
+  17:23 UTC. The Binance USDC, Bitget and Kraken markets and Bitget OI/funding start later,
+  when they were deployed (`markets.md`). Bars before that list them as missing, so they
+  are partial, and a CVD line is dotted from its anchor until the anchor is past that date.
   - InfluxDB keeps 1m bars for about 35 days, 1h bars for about 5.7 years.
   - The nightly 1h rollup (Phase 5) will keep research history in the app database.
 - **Quotes:** USDT, USD and USDC are all treated as $1.
-- **Coverage:** four venues is less than Coinglass covers. What matters is the shape (spot
-  vs perp, direction, divergence), not matching absolute totals.
-- **Restarts:** after a reconnect, aggr-server recovers missed trades over REST for some
-  exchanges but not all. A restart gap shows up as partial bars, which is correct.
+- **Coverage:** six CEX venues plus HL, USDT/USDC/USD markets only (no coin-margined
+  contracts), is less than Coinglass covers. Gate.io and MEXC are left out on purpose (see
+  `deviations.md`). What matters is the shape (spot vs perp, direction, divergence), not
+  matching absolute totals. OI and funding cover the USDT perps only (not Binance USDC).
+- **Reconnects and restarts:** after a reconnect aggr-server refills the gap from the
+  venue's REST trade history: exactly for OKX and Binance (with our patches 0003/0004, see
+  `deviations.md`), Coinbase and Kraken; only the latest 1000 trades for Bybit; not at all
+  for Bitget and Hyperliquid. A market silent for a whole bar shows as partial; a minute that was only
+  partly refilled does not (yet) — it still counts as reporting.
 - **HL ZEC OI/funding** isn't recorded yet (the recorder doesn't track ZEC), so ZEC's OI
   rows and snapshots always list `hl` as a missing venue.

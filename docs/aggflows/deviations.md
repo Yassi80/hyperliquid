@@ -89,6 +89,34 @@ or the existing app actually does, and what we do.
 - Patches are applied by `setup-aggflows.sh` on top of the pinned commit aed6102 on every
   deploy (the checkout is reset first). Worth reporting upstream.
 
+### Trades recovered after a reconnect came back short (patched)
+- Found by V2, 2026-12-04: OKX dropped the websocket twice (18:00:22–18:01:02 and
+  18:01:12–18:02:16 UTC; both times OKX stopped sending 40–60 s before closing with 1006).
+  aggr-server refilled both gaps over REST, yet OKX BTC-USDT-SWAP was −11.5 / −18.2 / −5.7%
+  and ETH-USDT-SWAP −21.0 / −44.3 / −3.2% vs OKX's candles for 18:00 / 18:01 / 18:02.
+- Cause 1, OKX (`okex.js`): `history-trades` was paged by timestamp (`type=2&after=<oldest ts>`).
+  One taker order fills many makers in the same millisecond, so every fill of a page's last
+  millisecond beyond the 100-trade page was skipped. Measured on live minutes with
+  aggr-server's own code: −13.9 to −21.9% of BTC-USDT-SWAP volume, −23.8% of ETH-USDT-SWAP.
+  `patches/0003-…` pages by `tradeId` (`type=1`) after the first page.
+- Cause 2, Binance (`binance.js`, `binance_futures.js`): same pattern with `aggTrades`
+  (`startTime=<last ts + 1>`, 1000 per page): −0 to −2.7% of BTCUSDT futures volume per
+  recovered minute. `patches/0004-…` pages by aggregate trade id (`fromId`), and on HTTP 429
+  waits `Retry-After` and resumes (futures `aggTrades` costs weight 20 of 2400/min; at one
+  request per 250 ms a recovery longer than ~2 min of BTC trades was cut off at the first
+  429). Spot also no longer keeps trades at or after the reconnect time.
+- Cause 3, storage (`influx.js`): a written 10 s bar stays in memory for 100 bars (16 min
+  40 s). Recovery is sequential per exchange (one outage of 10 OKX markets took 10 min), and
+  a trade recovered later than that rebuilt its bar from recovered trades alone and
+  overwrote the stored point, dropping the live trades in it (only bars at the edges of a
+  blackout hold both). `patches/0005-…` keeps them for 1 hour (~3 MB for 39 markets).
+- Check: `deploy/aggflows/tests/recovery-live.js` runs each connector's recovery over closed
+  minutes against the venues' candles (OKX BTC/ETH perps, Binance futures/spot BTC, and a
+  forced 429): 5/5 exact with the patches.
+- Not fixable here: Bybit's REST only returns the latest 1000 trades (no history paging), so
+  a Bybit blackout with more trades than that stays short; Hyperliquid has no recovery;
+  Coinbase pages by trade id already. Such minutes still count as "reporting".
+
 ## Phase 3: interface choices the spec leaves open
 
 ### Return types
@@ -155,5 +183,63 @@ or the existing app actually does, and what we do.
   timeframe (the open bar is always short of some markets early on).
 
 ### Liquidations panel
-- From the perp baskets via aggr-server only (Binance, Bybit, OKX). The recorder's partial
+- From the perp baskets via aggr-server only (Binance, Bybit, OKX; Bitget since 2026-12-06). The recorder's partial
   HL liquidations stay on the HL chart above, as before; they are not mixed in here.
+
+## 2026-12-06: more venues than the spec's four
+
+### Why
+- Spec 2: "No attempt to match Coinglass's venue coverage. Four venues is the target."
+- The owner asked why BTC has only 8 markets, and chose to add the larger venues aggr-server
+  supports, for all five assets, with Bitget OI/funding.
+- BTC 24h quote volume at 2026-12-05 ~23:00 UTC (venue tickers; the 8 markets collected until then
+  covered 64% of spot and 75% of perp volume across the venues listed):
+
+  | Market | 24h $B | Share |
+  |---|---|---|
+  | BINANCE_FUTURES:btcusdc | 9.5 | 7.6% of perps |
+  | BITGET:BTCUSDT | 7.9 | 6.3% |
+  | Gate.io BTC_USDT perp | 7.4 | 5.9% |
+  | MEXC BTC_USDT perp | 6.2 | 4.9% |
+  | Gate.io BTC_USDT spot | 1.9 | 8.7% of spot |
+  | BINANCE:btcusdc | 1.4 | 6.2% |
+  | MEXC BTCUSDT spot | 1.4 | 6.1% |
+  | BITGET:BTCUSDT-SPOT | 1.2 | 5.6% |
+  | KRAKEN:XBT/USD | 1.2 | 5.2% |
+
+### What was added
+- Per asset: BINANCE:<x>usdc, BINANCE_FUTURES:<x>usdc, BITGET:<X>USDT-SPOT, BITGET:<X>USDT,
+  KRAKEN:<X>/USD (BTC is `XBT/USD` on Kraken). 25 markets; 64 in all. All five assets list
+  all five markets (checked 2026-12-06).
+- Bitget OI/funding in the poller (`venues.parse_bitget`): `/api/v2/mix/market/ticker`
+  (`markPrice`, `holdingAmount` = OI in coin, the same number as `/open-interest` `size`)
+  and `/current-fund-rate` (`fundingRate` of the running period, `fundingRateInterval` in
+  hours, `nextUpdate`). Bitget HYPEUSDT settles every 4 h, the rest every 8 h (2026-12-06).
+  Polled at +11 s; a config that sets `poll_offsets_s` without `bitget` gets the default.
+
+### Left out on purpose
+- **Gate.io and MEXC:** large reported volume, but much of it is widely held to be
+  zero-fee or wash trading; adding it would make the CVD bigger, not better.
+- **Coin-margined contracts** (still spec non-goal), Bitstamp (1.6% of spot), and the
+  USDC markets of Bybit and OKX (under 1% each).
+- **Binance USDC perp OI/funding:** `oi_venues` holds one symbol per venue, so OI and
+  funding cover the USDT perps only; the USDC perp's flow is in perp_cex.
+
+### Consequences
+- **History:** no per-market start dates. Bars from before a market was deployed list it as
+  missing (partial), exactly like bars before collection started; the CVD for an anchor
+  before the deploy stays dotted until the anchor moves past it. OI totals jump when Bitget
+  joins and are dotted before it.
+- **Recovery after a reconnect:** Kraken spot refills from `/0/public/Trades` (checked
+  exact by `recovery-live.js`, within Kraken's VWAP rounding); Binance USDC uses the
+  patched Binance code (checked exact). Bitget's connector has no `getMissingTrades`: a
+  Bitget blackout is lost, like Hyperliquid's.
+- **Bitget liquidation side (V4):** Bitget's `side` is the liquidated position's side, which
+  aggr-server's connector flips into the forced order's side. Checked on 15 live messages
+  (2026-12-05 23:06–23:13 UTC): every `sell` was priced above that minute's candle high
+  and every `buy` below its low, i.e. at a short's / long's bankruptcy price. So `sell` ->
+  `lbuy` -> liq_short, `buy` -> `lsell` -> liq_long; recorded in `v4-liquidations.js` (11/11).
+- **Market ids with "/":** `KRAKEN:XBT/USD` must be percent-encoded in `/historical` URLs
+  (aggr-server's route matches `[^/]*` on the raw path, then decodes). `AggrClient`,
+  `validate.py` and `check.sh` encode each id.
+

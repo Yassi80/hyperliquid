@@ -191,7 +191,7 @@ def aggpoller(
         float | None, typer.Option(help="Stop cleanly after this many seconds (for testing)")
     ] = None,
 ) -> None:
-    """Poll OI and funding on Binance, Bybit and OKX perps every minute (aggflows spec §6).
+    """Poll OI and funding on Binance, Bybit, OKX and Bitget perps every minute (spec §6).
 
     Writes table cex_oi_funding; health shows in `hlflows status` as cex:<venue>.
     Stops cleanly on SIGINT/SIGTERM.

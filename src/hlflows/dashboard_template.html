@@ -167,11 +167,11 @@
     <p class="note" id="aggerr" hidden></p>
     <div id="aggchart" role="img" aria-label="Cross-exchange flow charts"></div>
     <div id="aggtable" hidden class="scroll"></div>
-    <p class="note">Binance, Bybit, OKX, Coinbase and Hyperliquid trades via aggr-server, in USD. Baskets: spot CEX, spot HL
+    <p class="note">Binance, Bybit, OKX, Coinbase, Bitget, Kraken and Hyperliquid trades via aggr-server, in USD. Baskets: spot CEX, spot HL
       (HYPE only, from this app's recorder), perp CEX, perp HL. Faded delta bars are partial: some market of the basket
       reported nothing in that bar (the readout names it). CVD starts at 0 at the weekly or monthly open; its line turns
       dotted from the first bar that is partial or has no data (e.g. before collection started), since from there on it
-      is missing flow. OI is the sum of the venues polled in the bar (Binance, Bybit, OKX, HL); funding is weighted by
+      is missing flow. OI is the sum of the venues polled in the bar (Binance, Bybit, OKX, Bitget, HL; USDT perps); funding is weighted by
       each venue's OI and shown as an 8h rate; both are dotted where a venue is missing from the bar. The badge counts markets and OI venues reporting in the last closed bar.</p>
     <details class="note"><summary>Known limitations</summary><ul id="agglim"></ul></details>
   </div>
@@ -634,7 +634,7 @@ function renderTable(t) {
 const BASKET = { spot_cex: ["spot CEX", "--spot"], spot_hl: ["spot HL", "--hlspot"],
                  perp_cex: ["perp CEX", "--perp"], perp_hl: ["perp HL", "--hlperp"] };
 const frac = (n, of) => isNum(n) ? `${n}/${of}` : "—";
-const VENUE = { binance: "Binance", bybit: "Bybit", okx: "OKX", hl: "HL" };
+const VENUE = { binance: "Binance", bybit: "Bybit", okx: "OKX", bitget: "Bitget", hl: "HL" };
 const AGG_PANELS = [
   { key: "price", title: "Price (reference market)", h: 0.17 },
   { key: "liq", title: "Liquidations per bar (USD, CEX perps; lower bound)", h: 0.13 },
@@ -644,7 +644,8 @@ const AGG_PANELS = [
   { key: "fund", title: "Funding, OI-weighted (8h, %)", h: 0.12 },
 ];
 const shortName = (m) => m.replace(/^HL:/, "HL ").replace("BINANCE_FUTURES:", "Binance perp ").replace("BINANCE:", "Binance ")
-  .replace("BYBIT:", "Bybit ").replace("OKEX:", "OKX ").replace("COINBASE:", "Coinbase ").replace("HYPERLIQUID:", "HL ");
+  .replace("BYBIT:", "Bybit ").replace("OKEX:", "OKX ").replace("COINBASE:", "Coinbase ").replace("HYPERLIQUID:", "HL ")
+  .replace("BITGET:", "Bitget ").replace("KRAKEN:", "Kraken ");
 
 // The last bar aggr-server has settled (its sums no longer change), or -1.
 function aggLastClosed(t) {

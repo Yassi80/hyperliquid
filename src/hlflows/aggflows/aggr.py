@@ -16,6 +16,7 @@ The bar's `close` is the last trade price in it, or null when it had no trade.
 from __future__ import annotations
 
 import time
+import urllib.parse
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -123,7 +124,10 @@ class AggrClient:
         self.close()
 
     def _get(self, markets: Sequence[str], tf_ms: int, frm: int, to: int) -> Any:
-        url = f"{self.base_url}/historical/{frm}/{to}/{tf_ms}/{'+'.join(markets)}"
+        # Market ids can hold "/" (KRAKEN:XBT/USD): encode it; aggr-server decodes the path
+        # segment and splits it on the literal "+".
+        names = "+".join(urllib.parse.quote(m, safe=":") for m in markets)
+        url = f"{self.base_url}/historical/{frm}/{to}/{tf_ms}/{names}"
         self.requests += 1
         try:
             resp = self._http.get(url)

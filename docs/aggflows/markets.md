@@ -4,7 +4,9 @@ Verified 2026-12-04. Collection started **2026-12-04 16:32:44 UTC** on the VM (e
 there is no aggregated data before that. Source of truth for aggr-server:
 `deploy/aggflows/aggr.config.json`.
 
-## Markets (39)
+## Markets (64)
+
+Since 2026-12-04 16:32:44 UTC (39 markets):
 
 | Asset | spot_cex | perp_cex | perp_hl | spot_hl (existing collector) |
 |---|---|---|---|---|
@@ -13,6 +15,17 @@ there is no aggregated data before that. Source of truth for aggr-server:
 | SOL | BINANCE:solusdt, COINBASE:SOL-USD, OKEX:SOL-USDT, BYBIT:SOLUSDT-SPOT | BINANCE_FUTURES:solusdt, BYBIT:SOLUSDT, OKEX:SOL-USDT-SWAP | HYPERLIQUID:SOL | — |
 | HYPE | BINANCE:hypeusdt, COINBASE:HYPE-USD, OKEX:HYPE-USDT, BYBIT:HYPEUSDT-SPOT | BINANCE_FUTURES:hypeusdt, BYBIT:HYPEUSDT, OKEX:HYPE-USDT-SWAP | HYPERLIQUID:HYPE | `HYPE/spot` (@107, HYPE/USDC) |
 | ZEC | BINANCE:zecusdt, COINBASE:ZEC-USD, OKEX:ZEC-USDT | BINANCE_FUTURES:zecusdt, BYBIT:ZECUSDT, OKEX:ZEC-USDT-SWAP | HYPERLIQUID:ZEC | — |
+
+Added 2026-12-06 (owner's request; why and what was left out: `deviations.md`, "more venues
+than the spec's four"). Collection starts at the deploy: **start time: fill in from the
+deploy** (first bar of `check.sh`). For each asset `<x>`/`<X>` (Kraken calls BTC `XBT`):
+
+| Basket | Markets added |
+|---|---|
+| spot_cex | BINANCE:<x>usdc, BITGET:<X>USDT-SPOT, KRAKEN:<X>/USD |
+| perp_cex | BINANCE_FUTURES:<x>usdc, BITGET:<X>USDT |
+
+OI/funding venues: binance, bybit, okx, bitget (USDT perps) and hl.
 
 Reference price market (spec §5.7): BINANCE_FUTURES:<x>usdt for BTC/ETH/SOL/ZEC,
 HYPERLIQUID:HYPE for HYPE. Binance is reachable from the VM, so no Bybit fallback is needed.
@@ -38,15 +51,42 @@ To decide after 24 h of data: a market is **thin** if more than ~5% of its 1m ba
 trades. Candidates by volume in the first minutes: COINBASE:HYPE-USD, OKEX:HYPE-USDT,
 BINANCE:hypeusdt, OKEX:ZEC-USDT, OKEX:ETH-USDT, COINBASE:ZEC-USD. (In the first 5 minutes every
 market still traded in every minute.) The list goes into the interface config in Phase 3.
+Added 2026-12-06, smallest by 24h volume (~$26–90M): BITGET:HYPEUSDT-SPOT,
+BINANCE_FUTURES:hypeusdc, BINANCE:hypeusdc, KRAKEN:HYPE/USD, BITGET:ZECUSDT-SPOT,
+BINANCE:zecusdc, KRAKEN:ZEC/USD, KRAKEN:SOL/USD. Same 24 h test once they have a day of data.
+
+## Checks for the markets added 2026-12-06
+
+| Check | How | Result |
+|---|---|---|
+| Symbols match, connect | local aggr-server, `debug: true`, 64 pairs | ✅ 2026-12-05 23:05 UTC: no `couldn't match`, 64/64 connected |
+| Every market trades every minute | `check.sh 3` (local) | ✅ 64/64 |
+| Volume vs venue candles | `validate.py --tf 1m` (local; BTC rows + ad hoc HYPE/ZEC/ETH/SOL) | ✅ 23:06–23:10: ±0.00% for every full minute (Kraken ±0.01%: its VWAP is rounded); the start minute was short, as expected |
+| Recovery after a reconnect | `tests/recovery-live.js` (Kraken XBT/USD, Binance futures BTCUSDC) | ✅ 7/7 (Bitget has no recovery) |
+| V4 Bitget liquidation side | 3 live Bitget messages through `bitget.js` (`tests/test_aggflows_v4_node.py`) | ✅ 11/11 with Binance and Bybit |
+| Bitget OI/funding | `hlflows aggpoller --once` (local) | ✅ 20/20 rows ok; HYPE 4 h interval picked up |
+| Bitget OI vs Coinglass (V6) | owner, with the Phase 2 V6 query | pending |
+| On the VM | `check.sh` + `validate.py --tf 1m --bars 10` after the deploy | pending |
 
 ## Phase 1 checks
 
 | Check | How | Result |
 |---|---|---|
-| V1 volume units (Binance Futures, Bybit) | `python3 /opt/aggflows/validate.py` (3 closed 1h bars, ±3%) | pending (needs 3 full hours: after ~20:02 UTC 2026-12-04) |
-| V2 OKX contract conversion | same run | pending |
+| V1 volume units (Binance Futures, Bybit) | `python3 /opt/aggflows/validate.py` (3 closed 1h bars, ±3%) | ✅ 2026-12-04, 17:00–20:00: −0.00/+0.00% every hour (also Binance ETH, Binance spot, Bybit ZEC) |
+| V2 OKX contract conversion | same run, then `--tf 1m --bars 60 --end 2026-12-04T19:00` | ✅ conversion 2026-12-04: ±0.00% in 57 of 60 minutes (BTC and ETH). The 1h check failed (BTC −3.02%, ETH −8.67% in 18:00) because of an OKX reconnect, see below |
 | V7 restart | `debug: false` deploy restarts aggr; then `validate.py --tf 1m --bars 20` + `check.sh` | pending |
 | 24 h of bars, no unexplained restarts | `check.sh 1440` | pending (2026-12-05 16:33 UTC) |
+
+### OKX reconnect 2026-12-04 ~18:00 UTC
+
+OKX dropped the websocket twice (18:00:22–18:01:02 and 18:01:12–18:02:16). aggr-server
+refilled both gaps over REST (`[OKEX.recoverMissingTrades]` in its log), but only partly:
+aggr vs OKX 1m volume was BTC −11.5 / −18.2 / −5.7% and ETH −21.0 / −44.3 / −3.2% for
+18:00 / 18:01 / 18:02, exact before and after. Those minutes still count as "reporting" in
+the interface, so they are not flagged partial. Cause: recovery paged OKX's trade history by
+timestamp and skipped same-millisecond fills; fixed by patches 0003–0005 (see
+`deviations.md`, "Trades recovered after a reconnect came back short"). The 18:00–18:02
+minutes already stored stay short.
 
 ## Phase 2 checks (OI/funding poller)
 

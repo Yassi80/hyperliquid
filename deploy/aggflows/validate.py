@@ -9,7 +9,8 @@ vs each venue's own klines. Standard library only (runs with the system python3)
 V1: BINANCE_FUTURES:btcusdt vs /fapi/v1/klines quote volume (index 7),
     BYBIT:BTCUSDT vs /v5/market/kline turnover (index 6).
 V2: OKEX:BTC-USDT-SWAP vs /api/v5/market/candles volCcyQuote (index 7): checks ctVal conversion.
-Extra rows (ETH, ZEC, spot) are informational. A bar that ends less than 2 minutes ago is
+Extra rows (ETH, ZEC, spot, and the Binance USDC / Bitget / Kraken markets added 2026-12-06)
+are informational. A bar that ends less than 2 minutes ago is
 skipped: aggr-server resamples every 60s, so it may still be missing its tail.
 """
 
@@ -34,6 +35,11 @@ MARKETS = {
     "BYBIT:ZECUSDT": (None, "bybit", "ZECUSDT"),
     "OKEX:ETH-USDT-SWAP": (None, "okx", "ETH-USDT-SWAP"),
     "BINANCE:btcusdt": (None, "binS", "BTCUSDT"),
+    "BINANCE_FUTURES:btcusdc": (None, "binF", "BTCUSDC"),
+    "BINANCE:btcusdc": (None, "binS", "BTCUSDC"),
+    "BITGET:BTCUSDT": (None, "bgP", "BTCUSDT"),
+    "BITGET:BTCUSDT-SPOT": (None, "bgS", "BTCUSDT"),
+    "KRAKEN:XBT/USD": (None, "kraken", "XBTUSD"),
 }
 
 
@@ -47,7 +53,7 @@ def get(url: str, params: dict[str, object] | None = None) -> object:
 
 
 def aggr_volumes(frm: int, to: int, tf: int) -> dict[tuple[str, int], float]:
-    markets = urllib.parse.quote("+".join(MARKETS), safe=":+-")
+    markets = "+".join(urllib.parse.quote(m, safe=":") for m in MARKETS)  # KRAKEN:XBT/USD
     data = get(f"{AGGR}/historical/{frm}/{to}/{tf}/{markets}")
     assert isinstance(data, dict)
     cols = data.get("columns") or {}
@@ -70,6 +76,21 @@ def venue_volumes(venue: str, sym: str, frm: int, to: int, tf: str) -> dict[int,
         k = get("https://api.bybit.com/v5/market/kline",
                 dict(category="linear", symbol=sym, interval=interval, start=frm, end=to - 1))
         return {int(x[0]): float(x[6]) for x in k["result"]["list"]}  # type: ignore[index]
+    if venue in ("bgP", "bgS"):  # quote volume at index 6 in both
+        if venue == "bgP":
+            url = "https://api.bitget.com/api/v2/mix/market/candles"
+            gran = "1H" if tf == "1h" else "1m"
+            p = dict(symbol=sym, productType="USDT-FUTURES", granularity=gran)
+        else:
+            url = "https://api.bitget.com/api/v2/spot/market/candles"
+            p = dict(symbol=sym, granularity="1h" if tf == "1h" else "1min")
+        k = get(url, dict(p, startTime=frm, endTime=to - 1, limit=200))
+        return {int(x[0]): float(x[6]) for x in k["data"]}  # type: ignore[index]
+    if venue == "kraken":  # [time s, o, h, l, c, vwap, volume, count]; quote = vwap x volume
+        k = get("https://api.kraken.com/0/public/OHLC",
+                dict(pair=sym, interval=60 if tf == "1h" else 1, since=frm // 1000 - 1))
+        rows = next(v for key, v in k["result"].items() if key != "last")  # type: ignore[index]
+        return {int(x[0]) * 1000: float(x[5]) * float(x[6]) for x in rows}
     bar = "1H" if tf == "1h" else "1m"
     k = get("https://www.okx.com/api/v5/market/history-candles",
             dict(instId=sym, bar=bar, after=to, before=frm - 1, limit=100))

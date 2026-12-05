@@ -1,0 +1,1 @@
+{"action":"update","arg":{"instType":"usdt-futures","topic":"liquidation"},"data":[{"symbol":"BTCUSDT","side":"buy","price":"42854.073777599882","amount":"4953.930928690546","ts":"1796512350349"}],"ts":1796512352075}

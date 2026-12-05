@@ -1,12 +1,17 @@
 // V4 (aggrflows/spec.md 11): liquidation side, checked against aggr-server's own code.
 //
-// Feeds recorded liquidation messages (v4-fixtures/, captured live 2026-12-04) through the
-// pinned connectors (binance_futures.js, bybit.js) and the InfluxDB storage's bar builder,
+// Feeds recorded liquidation messages (v4-fixtures/, captured live 2026-12-04; Bitget
+// 2026-12-05) through the pinned connectors (binance_futures.js, bybit.js, bitget.js) and
+// the InfluxDB storage's bar builder,
 // then checks which bar field each one lands in:
 //   Binance forceOrder  o.S = SELL (a long force-sold)      -> lsell -> liq_long_usd
 //   Binance forceOrder  o.S = BUY  (a short force-bought)   -> lbuy  -> liq_short_usd
 //   Bybit allLiquidation  S = Buy  (long position liquidated) -> lsell -> liq_long_usd
 //   Bybit allLiquidation  S = Sell (short position liquidated) -> lbuy -> liq_short_usd
+//   Bitget liquidation side = buy  (long position: price below the market) -> lsell
+//   Bitget liquidation side = sell (short position: price above the market) -> lbuy
+// (Bitget's side is the position's: every recorded "sell" was priced above that minute's
+// candle high and every "buy" below its low, i.e. at the position's bankruptcy price.)
 // The interface maps lsell -> liq_long_usd (tests/test_aggflows_interface.py).
 //
 // Run inside the aggr image (no network, no InfluxDB needed):
@@ -20,6 +25,7 @@ const path = require('path')
 process.chdir('/app')
 const BinanceFutures = require('/app/src/exchanges/binance_futures.js')
 const Bybit = require('/app/src/exchanges/bybit.js')
+const Bitget = require('/app/src/exchanges/bitget.js')
 const InfluxStorage = require('/app/src/storage/influx.js')
 
 const FIXTURES = path.join(__dirname, 'v4-fixtures')
@@ -28,11 +34,13 @@ const cases = [
   ['binance', 'binance_SELL', 'SELL', 'lsell'],
   ['binance', 'binance_BUY', 'BUY', 'lbuy'],
   ['bybit', 'bybit_Buy', 'Buy', 'lsell'],
-  ['bybit', 'bybit_Sell', 'Sell', 'lbuy']
+  ['bybit', 'bybit_Sell', 'Sell', 'lbuy'],
+  ['bitget', 'bitget_buy', 'buy', 'lsell'],
+  ['bitget', 'bitget_sell', 'sell', 'lbuy']
 ]
 
 function connector(kind) {
-  const ex = kind === 'binance' ? new BinanceFutures() : new Bybit()
+  const ex = kind === 'binance' ? new BinanceFutures() : kind === 'bybit' ? new Bybit() : new Bitget()
   ex.specs = ex.specs || {} // linear USDT contracts: size already in coin
   ex.types = new Proxy({}, { get: () => 'linear' })
   return ex
@@ -45,7 +53,9 @@ function liquidationsOf(kind, raw) {
   ex.on('trades', () => {
     throw new Error('a liquidation message was emitted as a trade')
   })
-  ex.onMessage({ data: raw }, { id: 'v4', url: 'wss://test' })
+  // Bitget only emits liquidations of pairs the websocket is subscribed to.
+  const pairs = kind === 'bitget' ? JSON.parse(raw).data.map(d => d.symbol) : []
+  ex.onMessage({ data: raw }, { id: 'v4', url: 'wss://test', _connected: pairs })
   return out
 }
 
@@ -58,7 +68,7 @@ async function main() {
     for (const file of files) {
       const raw = fs.readFileSync(path.join(FIXTURES, file), 'utf8')
       const msg = JSON.parse(raw)
-      const got = msg.o ? msg.o.S : msg.data[0].S
+      const got = msg.o ? msg.o.S : kind === 'bitget' ? msg.data[0].side : msg.data[0].S
       if (got !== venueSide) throw new Error(`${file}: side ${got}, expected ${venueSide}`)
 
       const liqs = liquidationsOf(kind, raw)

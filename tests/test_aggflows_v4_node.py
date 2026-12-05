@@ -1,5 +1,6 @@
-"""V4 against aggr-server's own connector code: recorded Binance/Bybit liquidation messages
-go through binance_futures.js / bybit.js and the bar builder (deploy/aggflows/tests).
+"""V4 against aggr-server's own connector code: recorded Binance/Bybit/Bitget liquidation
+messages go through binance_futures.js / bybit.js / bitget.js and the bar builder
+(deploy/aggflows/tests).
 Runs only where Docker and the aggflows-aggr:aed6102 image exist (local dev)."""
 
 from __future__ import annotations
@@ -46,4 +47,4 @@ def test_v4_liquidation_side_in_aggr_server() -> None:
         check=False,
     )
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "V4: 8/8 passed" in r.stdout
+    assert "V4: 11/11 passed" in r.stdout

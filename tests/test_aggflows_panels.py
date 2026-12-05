@@ -76,7 +76,7 @@ def test_panel_series(conn: sqlite3.Connection) -> None:
     assert t["oi_usd"] == [1000.0, 1010.0, 1020.0, None]
     assert t["oi_usd_binance"][0] == 1000.0 and t["oi_usd_okx"] == [None] * 4
     assert t["funding"][0] == pytest.approx(0.01)
-    assert t["venues_expected"] == 4 and t["venues_reporting"] == [1, 1, 1, None]
+    assert t["venues_expected"] == 5 and t["venues_reporting"] == [1, 1, 1, None]
 
 
 def test_aggr_server_down_keeps_oi(conn: sqlite3.Connection) -> None:
@@ -102,7 +102,7 @@ def test_dashboard_page_has_agg_panels_for_dashboard_assets(
     payload = dash.build(cfg, conn, ["BTC", "ETH"], [TIMEFRAMES["15m"], TIMEFRAMES["1h"]], 8)
     btc = payload["coins"]["BTC"]["agg"]
     assert payload["coins"]["ETH"]["agg"] is None  # not a dashboard asset
-    assert btc["venues"] == ["binance", "bybit", "okx", "hl"]
+    assert btc["venues"] == ["binance", "bybit", "okx", "bitget", "hl"]
     assert [len(btc["tfs"][tf]["ts_ms"]) for tf in ("15m", "1h")] == [8, 8]
     assert payload["agg_limitations"]
     html = dash.render_html(payload)

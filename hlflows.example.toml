@@ -179,13 +179,17 @@ dashboard_assets = ["BTC", "HYPE"]  # cross-exchange panels on the dashboard (al
 binance = 2
 bybit = 5
 okx = 8
+bitget = 11
 
 # Markets per asset default to docs/aggflows/markets.md (BTC, ETH, SOL, HYPE, ZEC). To
 # override one asset, give all its fields, e.g.:
 # [aggflows.assets.ZEC]
 # reference_market = "BINANCE_FUTURES:zecusdt"
-# spot_cex = ["BINANCE:zecusdt", "COINBASE:ZEC-USD", "OKEX:ZEC-USDT"]
-# perp_cex = ["BINANCE_FUTURES:zecusdt", "BYBIT:ZECUSDT", "OKEX:ZEC-USDT-SWAP"]
+# spot_cex = ["BINANCE:zecusdt", "COINBASE:ZEC-USD", "OKEX:ZEC-USDT", "BINANCE:zecusdc",
+#             "BITGET:ZECUSDT-SPOT", "KRAKEN:ZEC/USD"]
+# perp_cex = ["BINANCE_FUTURES:zecusdt", "BYBIT:ZECUSDT", "OKEX:ZEC-USDT-SWAP",
+#             "BINANCE_FUTURES:zecusdc", "BITGET:ZECUSDT"]
 # perp_hl = ["HYPERLIQUID:ZEC"]
-# oi_venues = { binance = "ZECUSDT", bybit = "ZECUSDT", okx = "ZEC-USDT-SWAP", hl = "ZEC" }
+# oi_venues = { binance = "ZECUSDT", bybit = "ZECUSDT", okx = "ZEC-USDT-SWAP", bitget = "ZECUSDT",
+#               hl = "ZEC" }
 # thin_markets = ["COINBASE:ZEC-USD"]

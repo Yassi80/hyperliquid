@@ -144,7 +144,7 @@ What runs on the VM:
 | Unit | When | What |
 |---|---|---|
 | `hlflows-recorder.service` | always (restarts on failure) | `hlflows record` |
-| `hlflows-aggpoller.service` | always (restarts on failure) | `hlflows aggpoller`: Binance/Bybit/OKX perp OI and funding each minute → `cex_oi_funding` (see `docs/aggflows/`) |
+| `hlflows-aggpoller.service` | always (restarts on failure) | `hlflows aggpoller`: Binance/Bybit/OKX/Bitget perp OI and funding each minute → `cex_oi_funding` (see `docs/aggflows/`) |
 | `hlflows-sync.timer` | hourly at :10 | archive positions older than 3 days to Parquet (their hour-close rounds stay in SQLite for 35 days, for the charts) → `gcloud storage rsync` trades and positions to the bucket → delete local Parquet older than 30 days |
 | `hlflows-dashboard.timer` | every 5 min | rebuild the dashboard page served by Caddy (if set up, see below) |
 | `hlflows-backup.timer` | daily 01:30 UTC | online SQLite backup → gzip → `gs://BUCKET/backups/hlflows-DATE.sqlite.gz` and `latest.sqlite.gz` (dated copies deleted after 14 days) |
@@ -387,7 +387,7 @@ internet.
   under the cursor in the readout.
 - **Liquidation map** of watched positions around the mark.
 - **Cross-exchange flows** (BTC and HYPE by default, `[aggflows] dashboard_assets`): spot vs
-  perp delta and CVD across Binance, Bybit, OKX, Coinbase and HL, liquidations, total OI and
+  perp delta and CVD across Binance, Bybit, OKX, Coinbase, Bitget, Kraken and HL, liquidations, total OI and
   OI-weighted funding, with a data-quality badge. See `docs/aggflows/README.md`.
 
 Colours mean the same thing everywhere: blue = buy / long / up, red = sell / short / down.

@@ -1,0 +1,17 @@
+diff --git a/src/storage/influx.js b/src/storage/influx.js
+index a8750b5..2b6b481 100644
+--- a/src/storage/influx.js
++++ b/src/storage/influx.js
+@@ -490,7 +490,11 @@ class InfluxStorage {
+   }
+ 
+   cleanArchivedBars() {
+-    const limit = Date.now() - config.influxTimeframe * 100
++    // aggflows patch 0005: keep written bars for at least 1 hour (was 100 bars = 16m40s).
++    // Trades recovered after a reconnect can arrive 15-20 min late (recovery is sequential);
++    // a bar no longer archived is rebuilt from the recovered trades alone and its Influx
++    // point overwritten, dropping the live trades already in it.
++    const limit = Date.now() - Math.max(config.influxTimeframe * 100, 3600000)
+     for (const identifier in this.archivedBars) {
+       for (const timestamp in this.archivedBars[identifier]) {
+         if (Number(timestamp) < limit) {

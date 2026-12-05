@@ -35,12 +35,14 @@ LIMITATIONS = [
     "second, HL liquidations are absent (no exchange-wide feed), spot has none. Use them for "
     "direction and relative size, not absolute totals.",
     "History starts at go-live (trade bars 2026-12-04 16:32 UTC, OI/funding 17:23 UTC); "
-    "nothing before that can be recovered.",
+    "nothing before that can be recovered. Binance USDC, Bitget and Kraken markets and "
+    "Bitget OI/funding were added later (docs/aggflows/markets.md): bars before that show "
+    "them as missing.",
     "USDT, USD and USDC quotes are all treated as $1.",
-    "Four venues cover less than Coinglass: read the shape (spot vs perp, direction, "
-    "divergence), not absolute totals.",
-    "After a reconnect some exchanges' missed trades are not recovered: those bars show as "
-    "partial.",
+    "Seven venues (Binance, Bybit, OKX, Coinbase, Bitget, Kraken, HL) cover less than "
+    "Coinglass: read the shape (spot vs perp, direction, divergence), not absolute totals.",
+    "After a reconnect, Bitget and HL trades missed are not recovered and Bybit only its last "
+    "1000: a bar can then be short without being flagged partial.",
 ]
 
 

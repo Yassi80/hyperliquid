@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import urllib.parse
 from collections.abc import Iterator
 from typing import Any
 
@@ -14,7 +15,7 @@ import pytest
 
 from hlflows.aggflows.aggr import MAX_FETCH_LENGTH, AggrClient, AggrError, parse_historical
 from hlflows.aggflows.interface import SNAPSHOT_WINDOWS_MIN, AggFlows, to_market_flows
-from hlflows.config import AggflowsConfig, Config
+from hlflows.config import AGG_POLL_VENUES, AggflowsConfig, Config
 from hlflows.timeutil import DAY_MS, HOUR_MS, MINUTE_MS
 from tests.conftest import fixture_json
 
@@ -56,9 +57,11 @@ class FakeAggr:
         }
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        _, _, frm, to, tf, markets = request.url.path.split("/", 5)
+        # Like aggr-server's route (/historical/:from/:to/:timeframe/:markets([^/]*)): match
+        # the raw path, so a "/" inside a market id must arrive encoded.
+        _, _, frm, to, tf, markets = request.url.raw_path.decode().split("/")
         frm_i, to_i, tf_i = int(frm), int(to), int(tf)
-        names = markets.split("+")
+        names = [urllib.parse.unquote(n) for n in markets.split("+")]
         self.requests.append((frm_i, to_i, tf_i, names))
         out: dict[tuple[str, int], dict[str, Any]] = {}
         for (m, ts), b in sorted(self.bars.items()):
@@ -248,19 +251,21 @@ def test_client_error_status() -> None:
 def test_flow_bars_sum_basket_and_flag_missing(conn: sqlite3.Connection) -> None:
     fake = FakeAggr()
     perp = BTC.perp_cex
-    fill(fake, perp[:2], T0, 10)  # third perp market silent
+    silent = "OKEX:BTC-USDT-SWAP"
+    fill(fake, [m for m in perp if m != silent], T0, 10)
     fill(fake, ["BINANCE_FUTURES:btcusdt"], T0, 10, close=50_000.0)
     fake.add(perp[0], T0, buy=100.0, sell=60.0, trades=4, liq_long=500.0, liq_short=7.0, close=1.0)
     f = make_flows(conn, fake, now=T0 + HOUR_MS)
     df = f.get_flow_bars("BTC", "perp_cex", "5m", T0, T0 + 10 * MINUTE_MS)
     assert df["ts"].to_list() == [T0, T0 + 5 * MINUTE_MS]
     r = df.row(0, named=True)
-    assert r["buy_usd"] == 2 * 5 * 100.0 and r["sell_usd"] == 2 * 5 * 60.0
-    assert r["delta_usd"] == 400.0 and r["delta_ratio"] == pytest.approx(400 / 1600)
+    n = len(perp) - 1  # markets reporting
+    assert r["buy_usd"] == n * 5 * 100.0 and r["sell_usd"] == n * 5 * 60.0
+    assert r["delta_usd"] == n * 200.0 and r["delta_ratio"] == pytest.approx(0.25)
     assert r["liq_long_usd"] == 500.0 and r["liq_short_usd"] == 7.0
-    assert r["trades"] == 2 * 5 * 4
-    assert r["markets_expected"] == 3 and r["markets_reporting"] == 2 and r["partial"]
-    assert r["missing_markets"] == ["OKEX:BTC-USDT-SWAP"] and r["complete"]
+    assert r["trades"] == n * 5 * 4
+    assert r["markets_expected"] == len(perp) and r["markets_reporting"] == n and r["partial"]
+    assert r["missing_markets"] == [silent] and r["complete"]
     assert r["close_ref"] == 50_000.0  # reference market: Binance futures, last minute
 
 
@@ -336,7 +341,7 @@ def test_derived_baskets_and_hl_spot_from_recorder(conn: sqlite3.Connection) -> 
     assert spot_all["buy_usd"][0] == spot_cex["buy_usd"][0] + 1000.0
     assert spot_all["markets_expected"][0] == len(hype.spot_cex) + 1
     perp_all = f.get_flow_bars("HYPE", "perp_all", "1m", T0, T0 + 2 * MINUTE_MS)
-    assert perp_all["markets_expected"][0] == 4
+    assert perp_all["markets_expected"][0] == len(hype.perp_cex) + 1
     assert f.get_flow_bars("BTC", "spot_hl", "1m", T0, T0 + MINUTE_MS).is_empty()
     with pytest.raises(ValueError):
         f.get_flow_bars("BTC", "nope", "1m", T0)
@@ -426,7 +431,8 @@ def test_oi_funding_last_ok_value_per_bar(conn: sqlite3.Connection) -> None:
     a, b = df.row(0, named=True), df.row(1, named=True)
     assert a["oi_base_binance"] == 104.0 and a["oi_usd_binance"] == 1040.0
     assert a["ok_bybit"] and not b["ok_bybit"] and b["oi_usd_bybit"] is None
-    assert not a["ok_okx"] and a["venues_expected"] == 4 and a["venues_reporting"] == 3
+    assert not a["ok_okx"] and not a["ok_bitget"]
+    assert a["venues_expected"] == 5 and a["venues_reporting"] == 3
     assert a["funding_8h_hl"] == pytest.approx(0.00008)  # hourly x 8
     assert a["oi_usd_hl"] == 200.0
     assert a["oi_usd_total"] == 1040.0 + 500.0 + 200.0
@@ -459,7 +465,7 @@ def snapshot_world(conn: sqlite3.Connection) -> Iterator[tuple[AggFlows, FakeAgg
     fill(fake, BTC_MARKETS, start, minutes)
     for i in range(minutes):
         t = start + i * MINUTE_MS
-        for v in ("binance", "bybit", "okx"):
+        for v in AGG_POLL_VENUES:
             add_oi(conn, v, "BTC", t, 1000.0 + i)
         add_ctx(conn, "BTC", t, 100.0 + i, 10.0, 0.00001)
     ts = start + minutes * MINUTE_MS + 30_000
@@ -472,15 +478,16 @@ def test_snapshot_values(snapshot_world: tuple[AggFlows, FakeAggr, int]) -> None
     end = ts - 30_000
     assert s["window_end_ms"] == end and set(s["windows"]) == set(SNAPSHOT_WINDOWS_MIN)
     w = s["windows"]["1h"]
-    assert w["spot_delta_usd"] == 4 * 60 * 40.0  # 4 spot markets x 60 min x (100 - 60)
-    assert w["perp_cex_delta_usd"] == 3 * 60 * 40.0 and w["perp_hl_delta_usd"] == 60 * 40.0
+    n_spot, n_perp = len(BTC.spot_cex), len(BTC.perp_cex)
+    assert w["spot_delta_usd"] == n_spot * 60 * 40.0  # markets x 60 min x (100 - 60)
+    assert w["perp_cex_delta_usd"] == n_perp * 60 * 40.0 and w["perp_hl_delta_usd"] == 60 * 40.0
     assert w["spot_delta_ratio"] == pytest.approx(0.25)
-    assert w["markets_reporting"] == 8 and not w["partial"]
+    assert w["markets_reporting"] == len(BTC_MARKETS) and not w["partial"]
     # OI at the end is the poll of the last closed minute (i = 1559); 1h earlier i = 1499.
     assert w["oi_change_pct_by_venue"]["binance"] == pytest.approx((2559 - 2499) / 2499 * 100)
     assert s["quality"] == {"missing_markets": [], "missing_oi_venues": [], "partial": False}
     assert s["funding_8h_oiw_now"] == pytest.approx(
-        (3 * 25590 * 0.0001 + 16590 * 0.00008) / (3 * 25590 + 16590)
+        (4 * 25590 * 0.0001 + 16590 * 0.00008) / (4 * 25590 + 16590)
     )
     assert s["funding_8h_oiw_pctile_30d"] is None  # under 30 days of poller history
 
@@ -507,7 +514,7 @@ def test_v8_snapshot_never_looks_ahead(snapshot_world: tuple[AggFlows, FakeAggr,
         }
     )
     for i in range(0, 90):
-        for v in ("binance", "bybit", "okx"):
+        for v in AGG_POLL_VENUES:
             f.conn.execute(
                 "DELETE FROM cex_oi_funding WHERE venue = ? AND ts_ms = ?", (v, end + i * MINUTE_MS)
             )
@@ -541,9 +548,10 @@ def test_snapshot_flags_silent_markets_and_missing_venues(conn: sqlite3.Connecti
         add_oi(conn, "binance", "BTC", T0 + i * MINUTE_MS, 10.0)
     ts = T0 + n * MINUTE_MS
     s = make_flows(conn, fake, now=ts + HOUR_MS).get_event_snapshot("BTC", ts)
-    assert s["windows"]["1h"]["markets_reporting"] == 7 and s["windows"]["1h"]["partial"]
+    w = s["windows"]["1h"]
+    assert w["markets_reporting"] == len(BTC_MARKETS) - 1 and w["partial"]
     assert s["quality"]["missing_markets"] == [silent]
-    assert s["quality"]["missing_oi_venues"] == ["bybit", "okx", "hl"]
+    assert s["quality"]["missing_oi_venues"] == ["bybit", "okx", "bitget", "hl"]
     assert s["windows"]["1h"]["oi_change_pct_by_venue"]["binance"] == 0.0
 
 
