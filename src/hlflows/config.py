@@ -337,6 +337,7 @@ class Config(msgspec.Struct, forbid_unknown_fields=True):
             raise ValueError("rate_limit.ceiling_pct must be in (0, 100]")
         if self.funding.percentile_window_days < 1:
             raise ValueError("funding.percentile_window_days must be >= 1")
+        self.markets.coins = list(dict.fromkeys(self.markets.coins))  # a repeated coin: once
         # A per-coin table from a config written before a coin was added lacks it: use the
         # built-in value for the coins it leaves out.
         w0, a0, f0 = WalletsConfig(), AlertsConfig(), FootprintConfig()

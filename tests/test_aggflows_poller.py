@@ -310,6 +310,16 @@ def test_next_run_aligns_to_minute_plus_offset(conn: sqlite3.Connection) -> None
     assert p._next_run("bitget", TS + 9_000) == TS + 11_000
 
 
+def test_older_config_gets_new_coin_thresholds_and_no_duplicate_coins() -> None:
+    cfg = Config()
+    cfg.markets.coins = ["BTC", "ETH", "SOL", "HYPE", "ZEC", "ZEC"]  # e.g. an edit run twice
+    cfg.wallets.qualify_ntl = {"BTC": 1.0, "ETH": 1.0, "SOL": 1.0, "HYPE": 1.0}  # no ZEC
+    cfg.validate()
+    assert cfg.markets.coins == ["BTC", "ETH", "SOL", "HYPE", "ZEC"]
+    assert cfg.wallets.qualify_ntl["ZEC"] == 1e5 and cfg.wallets.qualify_ntl["BTC"] == 1.0
+    assert cfg.footprint.tick["ZEC"] == 0.1
+
+
 def test_poll_offsets_default_for_a_venue_the_config_lacks() -> None:
     # An hlflows.toml written before Bitget was added lists only the first three venues.
     cfg = Config()
