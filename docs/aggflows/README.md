@@ -86,7 +86,7 @@ hlflows aggpoller --once                                         # one live poll
 
 The dashboard page (`hlflows dashboard`, rebuilt every 5 minutes on the VM) has a
 "cross-exchange flows" card under the HL charts for each coin in
-`[aggflows] dashboard_assets` (default BTC and HYPE; the coin must also be in
+`[aggflows] dashboard_assets` (default all five assets; the coin must also be in
 `markets.coins`). It follows the page's coin and timeframe pickers and has its own:
 
 - **CVD from**: weekly or monthly open.

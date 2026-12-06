@@ -308,7 +308,9 @@ class AggflowsConfig(msgspec.Struct, forbid_unknown_fields=True):
     thin_silence_min: int = 60
     # Assets that get the cross-exchange panels on the dashboard (when they are also
     # dashboard coins, markets.coins).
-    dashboard_assets: list[str] = msgspec.field(default_factory=lambda: ["BTC", "HYPE"])
+    dashboard_assets: list[str] = msgspec.field(
+        default_factory=lambda: ["BTC", "ETH", "SOL", "HYPE", "ZEC"]
+    )
 
 
 class Config(msgspec.Struct, forbid_unknown_fields=True):

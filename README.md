@@ -386,7 +386,7 @@ internet.
   needed to fit the numbers, with diagonal imbalances (≥ 3×) in bold. Hovering the price panel shows the level
   under the cursor in the readout.
 - **Liquidation map** of watched positions around the mark.
-- **Cross-exchange flows** (BTC and HYPE by default, `[aggflows] dashboard_assets`): spot vs
+- **Cross-exchange flows** (all five coins by default, `[aggflows] dashboard_assets`): spot vs
   perp delta and CVD across Binance, Bybit, OKX, Coinbase, Bitget, Kraken and HL, liquidations, total OI and
   OI-weighted funding, with a data-quality badge. See `docs/aggflows/README.md`.
 

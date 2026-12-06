@@ -124,7 +124,7 @@ ORDER BY asset, venue;
 
 ## Phase 4 checks (dashboard)
 
-Cross-exchange card under the HL charts for `aggflows.dashboard_assets` (default BTC, HYPE).
+Cross-exchange card under the HL charts for `aggflows.dashboard_assets` (default all five assets since 2026-12-06; BTC and HYPE before).
 
 | Check | How | Result |
 |---|---|---|

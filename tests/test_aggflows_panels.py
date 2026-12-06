@@ -120,8 +120,11 @@ def test_dashboard_page_has_agg_panels_for_dashboard_assets(
 ) -> None:
     flows = _world(conn)
     monkeypatch.setattr(AggFlows, "from_config", classmethod(lambda cls, cfg, conn: flows))
-    cfg = Config(storage=StorageConfig(db_path=":memory:", data_dir=str(tmp_path)))
-    assert cfg.aggflows.dashboard_assets == ["BTC", "HYPE"]
+    assert Config().aggflows.dashboard_assets == ["BTC", "ETH", "SOL", "HYPE", "ZEC"]
+    cfg = Config(
+        storage=StorageConfig(db_path=":memory:", data_dir=str(tmp_path)),
+        aggflows=AggflowsConfig(dashboard_assets=["BTC"]),
+    )
     payload = dash.build(cfg, conn, ["BTC", "ETH"], [TIMEFRAMES["15m"], TIMEFRAMES["1h"]], 8)
     btc = payload["coins"]["BTC"]["agg"]
     assert payload["coins"]["ETH"]["agg"] is None  # not a dashboard asset
