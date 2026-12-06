@@ -93,12 +93,13 @@ The dashboard page (`hlflows dashboard`, rebuilt every 5 minutes on the VM) has 
 - **OI in**: USD or coin units.
 
 Panels, top to bottom: reference price; liquidations per bar (longs liquidated blue,
-shorts red); taker delta per bar for each basket (faded = partial); spot CVD and perp CVD,
+shorts red); spot CVD and perp CVD,
 each one line over all venues (HL included); spot CVD and perp CVD by exchange, one line
 per exchange (Binance = its USDT + USDC markets; same colour in both panels; named at the
 line's end); CVD is dotted from where it is missing flow; total OI; OI-weighted funding
 (8h %). Hovering shows every value for that bar, including CVD, OI and funding per venue
-and which markets didn't report.
+and which markets didn't report. (A per-bar taker delta panel was removed on 2026-12-07 at
+the owner's request; per-bar deltas stay in the interface, `hlflows agg bars`.)
 The badge shows markets and OI venues reporting in the last closed bar; its tooltip lists
 what's missing and the known limitations below. The "Table" view lists the same series.
 

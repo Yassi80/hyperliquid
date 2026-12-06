@@ -80,7 +80,7 @@
   #chart { width: 100%; height: 1180px; }
   #chart.fp { height: 1420px; }  /* a taller price panel, so footprint levels have room */
   #liqmap { width: 100%; height: 640px; }
-  #aggchart { width: 100%; height: 1500px; }
+  #aggchart { width: 100%; height: 1300px; }
   .cardhead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 8px; }
   .cardhead h2 { margin: 0; }
   .cardhead > span { display: inline-flex; align-items: center; }
@@ -97,7 +97,7 @@
     #chart { height: 1100px; }
     #chart.fp { height: 1300px; }
     #liqmap { height: 520px; }
-    #aggchart { height: 1350px; }
+    #aggchart { height: 1170px; }
   }
   /* Values under the cursor: pinned to the top-right corner instead of following the cursor. */
   .readout { position: fixed; top: 12px; right: 12px; z-index: 20; width: 270px; max-width: calc(100vw - 24px);
@@ -171,12 +171,10 @@
     <div id="aggchart" role="img" aria-label="Cross-exchange flow charts"></div>
     <div id="aggtable" hidden class="scroll"></div>
     <p class="note">Binance, Bybit, OKX, Coinbase, Bitget and Kraken trades via aggr-server; Hyperliquid trades from this app's
-      recorder; all in USD. Baskets: spot CEX, spot HL (HYPE only), perp CEX, perp HL. An HL bar counts only if the recorder
-      was connected for all of it. Faded delta bars are partial: some market of the basket
-      reported nothing in that bar (the readout names it). CVD starts at 0 at the weekly or monthly open: one line for all spot and one for all perp markets (HL included), then
+      recorder; all in USD. An HL bar counts only if the recorder was connected for all of it. CVD starts at 0 at the weekly or monthly open: one line for all spot and one for all perp markets (HL included), then
       each exchange on its own line (Binance = USDT + USDC markets); a line turns
-      dotted from the first bar that is partial or has no data (e.g. before collection started), since from there on it
-      is missing flow. OI is the sum of the venues polled in the bar (Binance, Bybit, OKX, Bitget, HL; USDT perps); funding is weighted by
+      dotted from the first bar in which one of its markets reported nothing (the readout names it) or that has no data
+      (e.g. before collection started), since from there on it is missing flow. OI is the sum of the venues polled in the bar (Binance, Bybit, OKX, Bitget, HL; USDT perps); funding is weighted by
       each venue's OI and shown as an 8h rate; both are dotted where a venue is missing from the bar. The badge counts markets and OI venues reporting in the last closed bar.</p>
     <details class="note"><summary>Known limitations</summary><ul id="agglim"></ul></details>
   </div>
@@ -636,15 +634,12 @@ function renderTable(t) {
 }
 
 // ---------------------------------------------------------------- cross-exchange flows (aggflows)
-const BASKET = { spot_cex: ["spot CEX", "--spot"], spot_hl: ["spot HL", "--hlspot"],
-                 perp_cex: ["perp CEX", "--perp"], perp_hl: ["perp HL", "--hlperp"] };
 const frac = (n, of) => isNum(n) ? `${n}/${of}` : "—";
 const VENUE = { binance: "Binance", bybit: "Bybit", okx: "OKX", bitget: "Bitget", coinbase: "Coinbase", kraken: "Kraken",
                 hl: "HL" };
 const AGG_PANELS = [
   { key: "price", title: "Price (reference market)", h: 0.15 },
   { key: "liq", title: "Liquidations per bar (USD, CEX perps; lower bound)", h: 0.11 },
-  { key: "delta", title: "Taker delta per bar by basket (USD)", h: 0.16 },
   { key: "cvd_spot", title: "", h: 0.12 },
   { key: "cvd_perp", title: "", h: 0.12 },
   { key: "cvdv_spot", title: "", h: 0.15 },
@@ -749,7 +744,6 @@ function renderAggChart(a, t) {
   const any = (k) => (t[k] || []).some(isNum);
   const hasData = {
     price: any("price"), liq: t.liq_long.some(v => v > 0) || t.liq_short.some(v => v > 0),
-    delta: a.baskets.some(b => any(`delta_${b}`)),
     cvd_spot: any(`cvd_${A}_spot_all`), cvd_perp: any(`cvd_${A}_perp_all`),
     cvdv_spot: (a.cvd_venues.spot || []).some(v => any(`cvd_${A}_spot_v_${v}`)),
     cvdv_perp: (a.cvd_venues.perp || []).some(v => any(`cvd_${A}_perp_v_${v}`)),
@@ -785,11 +779,6 @@ function renderAggChart(a, t) {
     { type: "bar", x, y: t.liq_long, name: "longs liquidated", yaxis: Y.liq, marker: { color: buy }, hoverinfo: "none" },
     { type: "bar", x, y: t.liq_short, name: "shorts liquidated", yaxis: Y.liq, marker: { color: sell }, hoverinfo: "none" },
   ];
-  for (const b of a.baskets) {
-    const [label, v] = BASKET[b], color = css(v);
-    traces.push({ type: "bar", x, y: t[`delta_${b}`], name: label, legendgroup: b, yaxis: Y.delta, hoverinfo: "none",
-                  marker: { color, opacity: t[`partial_${b}`].map(p => p ? 0.4 : 1) } });
-  }
   // CVD: solid while complete since the anchor, dotted from the first bar missing flow. One
   // total line per kind, then one line per exchange (legend once per exchange; clicking it
   // toggles both panels), each named at its last point.
@@ -840,10 +829,6 @@ function showAggReadout(i) {
   const coinOi = state.oiu === "coin", oiFmt = (v) => coinOi ? num(v, 0) : usd(v);
   const rows = [["price", num(t.price[i], 6)],
     [sw("--buy") + "longs liquidated", usd(t.liq_long[i])], [sw("--sell") + "shorts liquidated", usd(t.liq_short[i])]];
-  for (const b of a.baskets) {
-    const miss = t[`missing_${b}`][i];
-    rows.push([sw(BASKET[b][1]) + BASKET[b][0] + " delta", usd(t[`delta_${b}`][i]) + (miss ? dim(`(no ${miss.map(shortName).join(", ")})`) : "")]);
-  }
   const A = state.anchor, miss = (key) => t[`cvdp_${A}_${key}`][i] ? dim("(missing flow)") : "";
   for (const k of Object.keys(a.cvd_venues)) {
     rows.push([sw(k === "spot" ? "--spot" : "--perp") + `${k} CVD, all`, usd(t[`cvd_${A}_${k}_all`][i]) + miss(`${k}_all`)]);
@@ -856,7 +841,9 @@ function showAggReadout(i) {
   for (const v of a.venues) rows.push([dim(VENUE[v]), oiFmt(coinOi ? t[`oi_base_${v}`][i] : t[`oi_usd_${v}`][i])]);
   rows.push([sw("--perp") + "funding OI-w.", pct(t.funding[i], 4)]);
   for (const v of a.venues) rows.push([dim(VENUE[v]), pct(t[`funding_${v}`][i], 4)]);
-  rows.push(["markets", frac(t.markets_reporting[i], t.markets_expected)],
+  const silent = aggMissing(a, t, i).markets;
+  rows.push(["markets", frac(t.markets_reporting[i], t.markets_expected) +
+              (silent.length && isNum(t.markets_reporting[i]) ? dim(`(no ${silent.map(shortName).join(", ")})`) : "")],
             ["OI venues", frac(t.venues_reporting[i], t.venues_expected)]);
   const el = document.getElementById("readout");
   el.innerHTML = `<div class="when">${state.coin} · ${t.ts[i]} UTC${t.complete[i] === false ? dim("· not settled yet") : ""}</div>` +
@@ -868,7 +855,6 @@ function showAggReadout(i) {
 function renderAggTable(a, t) {
   const coinOi = state.oiu === "coin";
   const cols = [["time (UTC)", i => t.ts[i]], ["price", i => num(t.price[i], 6)],
-    ...a.baskets.map(b => [`${BASKET[b][0]} delta`, i => usd(t[`delta_${b}`][i]) + (t[`partial_${b}`][i] ? " partial" : "")]),
     ...Object.keys(a.cvd_venues).flatMap(k => [`${k}_all`, ...a.cvd_venues[k].map(v => `${k}_v_${v}`)].map(key => [
       key.endsWith("_all") ? `${key.split("_")[0]} CVD` : `${key.split("_")[0]} CVD ${VENUE[key.split("_v_")[1]] || key}`,
       i => usd(t[`cvd_${state.anchor}_${key}`][i]) + (t[`cvdp_${state.anchor}_${key}`][i] ? "*" : "")])),
