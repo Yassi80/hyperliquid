@@ -65,11 +65,22 @@ def test_panel_series(conn: sqlite3.Connection) -> None:
     assert t["liq_long"][:2] == [500.0, 0.0] and t["liq_short"][0] == 20.0
 
     # CVD from the weekly open (Monday): no data Monday-Thursday, so missing flow throughout.
-    w = t["cvd_week_perp_hl"]
-    assert w == [per_market, 2 * per_market, 3 * per_market, None]
-    assert t["cvdp_week_perp_hl"] == [True, True, True, None]
+    # One line per exchange (Binance = its USDT + USDC markets) ...
+    assert t["cvd_week_perp_v_hl"] == [per_market, 2 * per_market, 3 * per_market, None]
+    assert t["cvdp_week_perp_v_hl"] == [True, True, True, None]
+    assert t["cvd_week_spot_v_coinbase"] == t["cvd_week_perp_v_hl"]
+    assert t["cvd_week_spot_v_binance"][:3] == [2 * per_market, 3 * per_market, 5 * per_market]
+    # ... and one over all spot / all perp markets, HL included.
+    for k, venues in (
+        ("perp", ["binance", "bybit", "okx", "bitget", "hl"]),
+        ("spot", ["binance", "bybit", "okx", "bitget", "coinbase", "kraken"]),
+    ):
+        for i in range(3):
+            parts = sum(t[f"cvd_week_{k}_v_{v}"][i] for v in venues)
+            assert t[f"cvd_week_{k}_all"][i] == pytest.approx(parts)
     # From the monthly open (Tuesday 1 Dec): the same sums; spot is tainted by 01:00 too.
-    assert t["cvd_month_spot_cex"][2] == (3 * n_spot - 1) * per_market
+    assert t["cvd_month_spot_all"][2] == (3 * n_spot - 1) * per_market
+    assert "cvd_week_perp_cex" not in t  # baskets keep their delta bars only
 
     # OI: Binance only (the others never polled), USD = coin x mark, funding as 8h %.
     assert t["oi_base"] == [100.0, 101.0, 102.0, None]
@@ -77,6 +88,18 @@ def test_panel_series(conn: sqlite3.Connection) -> None:
     assert t["oi_usd_binance"][0] == 1000.0 and t["oi_usd_okx"] == [None] * 4
     assert t["funding"][0] == pytest.approx(0.01)
     assert t["venues_expected"] == 5 and t["venues_reporting"] == [1, 1, 1, None]
+
+
+def test_cvd_lines_per_exchange(conn: sqlite3.Connection) -> None:
+    lines = panels.cvd_lines(_world(conn), "BTC")
+    assert {k: list(v) for k, v in lines.items()} == {
+        "spot": ["all", "binance", "bybit", "okx", "bitget", "coinbase", "kraken"],
+        "perp": ["all", "binance", "bybit", "okx", "bitget", "hl"],
+    }
+    assert lines["spot"]["binance"] == ["BINANCE:btcusdt", "BINANCE:btcusdc"]
+    assert lines["perp"]["binance"] == ["BINANCE_FUTURES:btcusdt", "BINANCE_FUTURES:btcusdc"]
+    assert lines["perp"]["hl"] == ["HL:BTC"]
+    assert sorted(lines["spot"]["all"]) == sorted(BTC.spot_cex)  # BTC has no HL spot
 
 
 def test_aggr_server_down_keeps_oi(conn: sqlite3.Connection) -> None:
@@ -88,7 +111,7 @@ def test_aggr_server_down_keeps_oi(conn: sqlite3.Connection) -> None:
     flows = AggFlows(AggflowsConfig(), conn, aggr=down, now=Clock(NOW))
     t = panels.build_timeframe(flows, "BTC", ["perp_cex"], TIMEFRAMES["1h"], T0, NOW)
     assert "502" in t["error"]
-    assert t["delta_perp_cex"] == [None] * 4 and t["cvd_week_perp_cex"] == [None] * 4
+    assert t["delta_perp_cex"] == [None] * 4 and t["cvd_week_perp_all"] == [None] * 4
     assert t["oi_usd"][:3] == [1000.0, 1010.0, 1020.0]
 
 

@@ -13,6 +13,7 @@
     --buy: #2a78d6; --sell: #e34948;          /* buy / long / up  vs  sell / short / down */
     --perp: #4a3aa7; --spot: #eb6834; --premium: #1baf7a;
     --hlperp: #008f74; --hlspot: #7a5c00;     /* cross-exchange baskets: HL perp, HL spot */
+    --v-binance: #257de0; --v-bybit: #f47230; --v-okx: #00b894; --v-bitget: #f2a600; --v-coinbase: #ee7fac; --v-kraken: #008a17; --v-hl: #6a4ce2;  /* CVD by exchange */
     --accent-wash: rgba(42,120,214,0.10);
   }
   @media (prefers-color-scheme: dark) {
@@ -22,6 +23,7 @@
       --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
       --buy: #3987e5; --sell: #e66767; --perp: #9085e9; --spot: #d95926; --premium: #199e70;
       --hlperp: #00a888; --hlspot: #a8a400;
+      --v-binance: #338ced; --v-bybit: #e76624; --v-okx: #00a888; --v-bitget: #d28e05; --v-coinbase: #e24d8b; --v-kraken: #0aac23; --v-hl: #9887ef;
       --accent-wash: rgba(57,135,229,0.16);
     }
   }
@@ -31,6 +33,7 @@
     --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
     --buy: #3987e5; --sell: #e66767; --perp: #9085e9; --spot: #d95926; --premium: #199e70;
     --hlperp: #00a888; --hlspot: #a8a400;
+    --v-binance: #338ced; --v-bybit: #e76624; --v-okx: #00a888; --v-bitget: #d28e05; --v-coinbase: #e24d8b; --v-kraken: #0aac23; --v-hl: #9887ef;
     --accent-wash: rgba(57,135,229,0.16);
   }
   * { box-sizing: border-box; }
@@ -77,7 +80,7 @@
   #chart { width: 100%; height: 1180px; }
   #chart.fp { height: 1420px; }  /* a taller price panel, so footprint levels have room */
   #liqmap { width: 100%; height: 640px; }
-  #aggchart { width: 100%; height: 1150px; }
+  #aggchart { width: 100%; height: 1500px; }
   .cardhead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 8px; }
   .cardhead h2 { margin: 0; }
   .cardhead > span { display: inline-flex; align-items: center; }
@@ -94,7 +97,7 @@
     #chart { height: 1100px; }
     #chart.fp { height: 1300px; }
     #liqmap { height: 520px; }
-    #aggchart { height: 1040px; }
+    #aggchart { height: 1350px; }
   }
   /* Values under the cursor: pinned to the top-right corner instead of following the cursor. */
   .readout { position: fixed; top: 12px; right: 12px; z-index: 20; width: 270px; max-width: calc(100vw - 24px);
@@ -170,7 +173,8 @@
     <p class="note">Binance, Bybit, OKX, Coinbase, Bitget and Kraken trades via aggr-server; Hyperliquid trades from this app's
       recorder; all in USD. Baskets: spot CEX, spot HL (HYPE only), perp CEX, perp HL. An HL bar counts only if the recorder
       was connected for all of it. Faded delta bars are partial: some market of the basket
-      reported nothing in that bar (the readout names it). CVD starts at 0 at the weekly or monthly open; its line turns
+      reported nothing in that bar (the readout names it). CVD starts at 0 at the weekly or monthly open: one line for all spot and one for all perp markets (HL included), then
+      each exchange on its own line (Binance = USDT + USDC markets); a line turns
       dotted from the first bar that is partial or has no data (e.g. before collection started), since from there on it
       is missing flow. OI is the sum of the venues polled in the bar (Binance, Bybit, OKX, Bitget, HL; USDT perps); funding is weighted by
       each venue's OI and shown as an 8h rate; both are dotted where a venue is missing from the bar. The badge counts markets and OI venues reporting in the last closed bar.</p>
@@ -635,17 +639,19 @@ function renderTable(t) {
 const BASKET = { spot_cex: ["spot CEX", "--spot"], spot_hl: ["spot HL", "--hlspot"],
                  perp_cex: ["perp CEX", "--perp"], perp_hl: ["perp HL", "--hlperp"] };
 const frac = (n, of) => isNum(n) ? `${n}/${of}` : "—";
-const VENUE = { binance: "Binance", bybit: "Bybit", okx: "OKX", bitget: "Bitget", hl: "HL" };
+const VENUE = { binance: "Binance", bybit: "Bybit", okx: "OKX", bitget: "Bitget", coinbase: "Coinbase", kraken: "Kraken",
+                hl: "HL" };
 const AGG_PANELS = [
-  { key: "price", title: "Price (reference market)", h: 0.17 },
-  { key: "liq", title: "Liquidations per bar (USD, CEX perps; lower bound)", h: 0.13 },
-  { key: "delta", title: "Taker delta per bar by basket (USD)", h: 0.19 },
-  { key: "cvd_spot", title: "", h: 0.15 },
-  { key: "cvd_perp", title: "", h: 0.15 },
-  { key: "oi", title: "", h: 0.15 },
-  { key: "fund", title: "Funding, OI-weighted (8h, %)", h: 0.12 },
+  { key: "price", title: "Price (reference market)", h: 0.15 },
+  { key: "liq", title: "Liquidations per bar (USD, CEX perps; lower bound)", h: 0.11 },
+  { key: "delta", title: "Taker delta per bar by basket (USD)", h: 0.16 },
+  { key: "cvd_spot", title: "", h: 0.12 },
+  { key: "cvd_perp", title: "", h: 0.12 },
+  { key: "cvdv_spot", title: "", h: 0.15 },
+  { key: "cvdv_perp", title: "", h: 0.15 },
+  { key: "oi", title: "", h: 0.12 },
+  { key: "fund", title: "Funding, OI-weighted (8h, %)", h: 0.10 },
 ];
-const cvdPanel = (b) => b.startsWith("spot_") ? "cvd_spot" : "cvd_perp";  // spot and perp CVD: own panels
 const shortName = (m) => m.replace(/^HL:/, "HL ").replace("BINANCE_FUTURES:", "Binance perp ").replace("BINANCE:", "Binance ")
   .replace("BYBIT:", "Bybit ").replace("OKEX:", "OKX ").replace("COINBASE:", "Coinbase ").replace("HYPERLIQUID:", "HL ")
   .replace("BITGET:", "Bitget ").replace("KRAKEN:", "Kraken ");
@@ -701,19 +707,39 @@ function renderAgg(c) {
   if (charts) renderAggChart(a, t); else renderAggTable(a, t);
 }
 
+// Name each line at its last point (colour is not the only cue: seven exchanges are too many
+// hues to tell apart by colour alone). Labels closer than `gap` px are pushed apart upward.
+function endLabels(layout, yref, ends, ys, color) {
+  if (!ends.length) return;
+  const ax = layout[yref === "y" ? "yaxis" : "yaxis" + yref.slice(1)];
+  const vals = ys.flat().filter(isNum), lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  const m = layout.margin, plotH = (document.getElementById("aggchart").clientHeight || 1500) - m.t - m.b;
+  const pxPer = (ax.domain[1] - ax.domain[0]) * plotH / ((hi - lo) * 1.1 || 1), gap = 13;
+  let prev = -Infinity;
+  for (const e of ends.sort((p, q) => p.y - q.y)) {
+    const px = (e.y - lo) * pxPer, at = Math.max(px, prev + gap);
+    prev = at;
+    layout.annotations.push({ text: e.text, x: e.x, y: e.y, xref: "x", yref, xanchor: "left", yanchor: "middle",
+                              xshift: 6, yshift: at - px, showarrow: false, font: { size: 11, color } });
+  }
+}
+
 function renderAggChart(a, t) {
   const ink2 = css("--ink-2"), muted = css("--muted"), grid = css("--grid"), axis = css("--axis");
   const buy = css("--buy"), sell = css("--sell"), perp = css("--perp");
   const coinOi = state.oiu === "coin";
   const from = `from the ${state.anchor === "week" ? "weekly" : "monthly"} open (USD)`;
-  AGG_PANELS.find(p => p.key === "cvd_spot").title = `Spot CVD ${from}`;
-  AGG_PANELS.find(p => p.key === "cvd_perp").title = `Perp CVD ${from}`;
+  AGG_PANELS.find(p => p.key === "cvd_spot").title = `Spot CVD, all venues, ${from}`;
+  AGG_PANELS.find(p => p.key === "cvd_perp").title = `Perp CVD, all venues, ${from}`;
+  AGG_PANELS.find(p => p.key === "cvdv_spot").title = `Spot CVD by exchange, ${from}`;
+  AGG_PANELS.find(p => p.key === "cvdv_perp").title = `Perp CVD by exchange, ${from}`;
+  const A = state.anchor, kinds = Object.keys(a.cvd_venues);
   AGG_PANELS.find(p => p.key === "oi").title = coinOi ? "Open interest, all venues (coin units)" : "Open interest, all venues (USD)";
   const gap = 0.03, total = AGG_PANELS.reduce((s, p) => s + p.h, 0), usable = 1 - gap * (AGG_PANELS.length - 1);
   const layout = {
     paper_bgcolor: css("--surface"), plot_bgcolor: css("--surface"),
     font: { family: "system-ui, -apple-system, Segoe UI, sans-serif", size: 12, color: ink2 },
-    margin: NARROW() ? { l: 48, r: 6, t: 8, b: 32 } : { l: 72, r: 16, t: 8, b: 36 }, showlegend: true,
+    margin: NARROW() ? { l: 48, r: 60, t: 8, b: 32 } : { l: 72, r: 76, t: 8, b: 36 }, showlegend: true,
     legend: { orientation: "h", y: 1.0, yanchor: "bottom", x: 0, font: { color: ink2, size: NARROW() ? 10 : 12 } },
     hovermode: "x unified", hoversubplots: "axis", dragmode: TOUCH ? false : "zoom",
     xaxis: { type: "date", gridcolor: grid, linecolor: axis, tickcolor: axis, showspikes: true, spikemode: "across",
@@ -724,13 +750,15 @@ function renderAggChart(a, t) {
   const hasData = {
     price: any("price"), liq: t.liq_long.some(v => v > 0) || t.liq_short.some(v => v > 0),
     delta: a.baskets.some(b => any(`delta_${b}`)),
-    cvd_spot: a.baskets.some(b => cvdPanel(b) === "cvd_spot" && any(`cvd_${state.anchor}_${b}`)),
-    cvd_perp: a.baskets.some(b => cvdPanel(b) === "cvd_perp" && any(`cvd_${state.anchor}_${b}`)),
+    cvd_spot: any(`cvd_${A}_spot_all`), cvd_perp: any(`cvd_${A}_perp_all`),
+    cvdv_spot: (a.cvd_venues.spot || []).some(v => any(`cvd_${A}_spot_v_${v}`)),
+    cvdv_perp: (a.cvd_venues.perp || []).some(v => any(`cvd_${A}_perp_v_${v}`)),
     oi: any(coinOi ? "oi_base" : "oi_usd"), fund: any("funding"),
   };
-  const Y = {};
+  const Y = {}, tops = {};
   let top = 1.0;
   AGG_PANELS.forEach((p, i) => {
+    tops[p.key] = top;
     const bottom = Math.max(0, top - p.h / total * usable), ax = i === 0 ? "yaxis" : `yaxis${i + 1}`;
     layout[ax] = { domain: [bottom, top], gridcolor: grid, zerolinecolor: axis, linecolor: axis, tickfont: { color: muted }, automargin: true };
     layout.annotations.push({ text: p.title, xref: "paper", yref: "paper", x: 0, y: top, xanchor: "left", yanchor: "top",
@@ -761,10 +789,29 @@ function renderAggChart(a, t) {
     const [label, v] = BASKET[b], color = css(v);
     traces.push({ type: "bar", x, y: t[`delta_${b}`], name: label, legendgroup: b, yaxis: Y.delta, hoverinfo: "none",
                   marker: { color, opacity: t[`partial_${b}`].map(p => p ? 0.4 : 1) } });
-    // CVD: solid while complete since the anchor, dotted from the first bar missing flow.
-    traces.push(...split(t[`cvd_${state.anchor}_${b}`], t[`cvdp_${state.anchor}_${b}`], label, color,
-                         { yaxis: Y[cvdPanel(b)], legendgroup: b, showlegend: false }));
   }
+  // CVD: solid while complete since the anchor, dotted from the first bar missing flow. One
+  // total line per kind, then one line per exchange (legend once per exchange; clicking it
+  // toggles both panels), each named at its last point.
+  const legendShown = new Set();
+  for (const k of kinds) {
+    traces.push(...split(t[`cvd_${A}_${k}_all`], t[`cvdp_${A}_${k}_all`], `${k} CVD`, css(k === "spot" ? "--spot" : "--perp"),
+                         { yaxis: Y[`cvd_${k}`], showlegend: false }));
+    const ends = [], ys = [];
+    for (const v of a.cvd_venues[k]) {
+      const y = t[`cvd_${A}_${k}_v_${v}`], color = css(`--v-${v}`);
+      const [solid, dotted] = split(y, t[`cvdp_${A}_${k}_v_${v}`], VENUE[v] || v, color,
+                                    { yaxis: Y[`cvdv_${k}`], legendgroup: `v_${v}`, showlegend: false });
+      if (!legendShown.has(v)) { Object.assign(solid, { showlegend: true, legend: "legend2" }); legendShown.add(v); }
+      traces.push(solid, dotted);
+      ys.push(y);
+      const last = y.findLastIndex(isNum);
+      if (last >= 0) ends.push({ x: x[last], y: y[last], text: VENUE[v] || v });
+    }
+    endLabels(layout, Y[`cvdv_${k}`], ends, ys, ink2);
+  }
+  // Exchange colours: their own legend, right-aligned above the first by-exchange panel.
+  layout.legend2 = { ...layout.legend, x: 1, xanchor: "right", y: tops[`cvdv_${kinds[0]}`], yanchor: "bottom" };
   // OI and funding: dotted where a venue is missing from the bar (the total drops by its share).
   const short = t.venues_reporting.map(v => isNum(v) && v < t.venues_expected);
   traces.push(...split(coinOi ? t.oi_base : t.oi_usd, short, "open interest", perp, { yaxis: Y.oi, showlegend: false }));
@@ -797,9 +844,12 @@ function showAggReadout(i) {
     const miss = t[`missing_${b}`][i];
     rows.push([sw(BASKET[b][1]) + BASKET[b][0] + " delta", usd(t[`delta_${b}`][i]) + (miss ? dim(`(no ${miss.map(shortName).join(", ")})`) : "")]);
   }
-  for (const b of a.baskets) {
-    rows.push([sw(BASKET[b][1]) + BASKET[b][0] + " CVD", usd(t[`cvd_${state.anchor}_${b}`][i]) +
-      (t[`cvdp_${state.anchor}_${b}`][i] ? dim("(missing flow)") : "")]);
+  const A = state.anchor, miss = (key) => t[`cvdp_${A}_${key}`][i] ? dim("(missing flow)") : "";
+  for (const k of Object.keys(a.cvd_venues)) {
+    rows.push([sw(k === "spot" ? "--spot" : "--perp") + `${k} CVD, all`, usd(t[`cvd_${A}_${k}_all`][i]) + miss(`${k}_all`)]);
+    for (const v of a.cvd_venues[k]) {
+      rows.push([sw(`--v-${v}`) + dim(VENUE[v] || v), usd(t[`cvd_${A}_${k}_v_${v}`][i]) + miss(`${k}_v_${v}`)]);
+    }
   }
   rows.push([sw("--perp") + "OI total", oiFmt(coinOi ? t.oi_base[i] : t.oi_usd[i]) +
     (isNum(t.oi_change_pct[i]) ? dim(`(${pct(t.oi_change_pct[i])})`) : "")]);
@@ -819,7 +869,9 @@ function renderAggTable(a, t) {
   const coinOi = state.oiu === "coin";
   const cols = [["time (UTC)", i => t.ts[i]], ["price", i => num(t.price[i], 6)],
     ...a.baskets.map(b => [`${BASKET[b][0]} delta`, i => usd(t[`delta_${b}`][i]) + (t[`partial_${b}`][i] ? " partial" : "")]),
-    ...a.baskets.map(b => [`${BASKET[b][0]} CVD`, i => usd(t[`cvd_${state.anchor}_${b}`][i]) + (t[`cvdp_${state.anchor}_${b}`][i] ? "*" : "")]),
+    ...Object.keys(a.cvd_venues).flatMap(k => [`${k}_all`, ...a.cvd_venues[k].map(v => `${k}_v_${v}`)].map(key => [
+      key.endsWith("_all") ? `${key.split("_")[0]} CVD` : `${key.split("_")[0]} CVD ${VENUE[key.split("_v_")[1]] || key}`,
+      i => usd(t[`cvd_${state.anchor}_${key}`][i]) + (t[`cvdp_${state.anchor}_${key}`][i] ? "*" : "")])),
     ["liq L", i => usd(t.liq_long[i])], ["liq S", i => usd(t.liq_short[i])],
     [coinOi ? "OI (coin)" : "OI (USD)", i => coinOi ? num(t.oi_base[i], 0) : usd(t.oi_usd[i])],
     ["funding 8h", i => pct(t.funding[i], 4)],

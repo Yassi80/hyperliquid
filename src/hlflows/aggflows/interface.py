@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import bisect
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 import polars as pl
@@ -240,11 +240,24 @@ class AggFlows:
     ) -> dict[str, pl.DataFrame]:
         """get_flow_bars for several baskets of one asset, from one aggr-server request
         (aggr-server timeframes only)."""
+        members = {b: self.basket_markets(asset, b) for b in baskets}
+        return self.get_groups_flow_bars(asset, members, timeframe, start_ms, end_ms)
+
+    def get_groups_flow_bars(
+        self,
+        asset: str,
+        groups: Mapping[str, list[str]],
+        timeframe: str,
+        start_ms: int,
+        end_ms: int | None = None,
+    ) -> dict[str, pl.DataFrame]:
+        """Like get_baskets_flow_bars for any named groups of the asset's markets (e.g.
+        one venue's), with the same reporting rules; one aggr-server request."""
         if timeframe not in AGGR_TIMEFRAMES_MS:
             choices = ", ".join(AGGR_TIMEFRAMES_MS)
             raise ValueError(f"timeframe {timeframe!r}: choose from {choices}")
         a = self.asset(asset)
-        members = {b: self.basket_markets(asset, b) for b in baskets}
+        members = dict(groups)
         markets = list(dict.fromkeys(m for ms in members.values() for m in ms))
         now = self._now()
         end = now if end_ms is None else end_ms
