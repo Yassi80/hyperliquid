@@ -32,7 +32,7 @@ GAP = BTC.spot_cex[0]  # silent through 01:00-02:00
 
 
 def _world(conn: sqlite3.Connection) -> AggFlows:
-    fake = FakeAggr()
+    fake = FakeAggr(conn)
     fill(fake, [m for m in BTC_MARKETS if m != GAP], T0, 180)
     fill(fake, [GAP], T0, 60)
     fill(fake, [GAP], T0 + 2 * HOUR_MS, 60)

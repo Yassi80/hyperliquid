@@ -68,7 +68,7 @@ uv run hlflows rebuild-footprint [--days 30]
 ```
 
 Backfill runs within the shared REST weight budget (`rate_limit.ceiling_pct` of the 1200/min
-per-IP limit, 60% by default), so a full backfill of all four coins takes a few minutes.
+per-IP limit, 60% by default), so a full backfill of all five coins takes a few minutes.
 Re-running it is safe: every write is an idempotent upsert.
 
 ## The recorder
@@ -109,7 +109,7 @@ recorder keeps a watchlist and polls it:
 - **Discovery (official data only).** Both addresses of every trade go into
   `addresses_seen`. A prober checks each new address once with `clearinghouseState` and
   watches it if it holds at least `wallets.qualify_ntl` in a configured coin (defaults
-  BTC $500k, ETH $250k, SOL/HYPE $100k). Addresses that just made a large trade go first.
+  BTC $500k, ETH $250k, SOL/HYPE/ZEC $100k). Addresses that just made a large trade go first.
   Others are re-checked weekly. Discovery spends at most `wallets.probe_weight_per_min`
   (120/min: ~30 probes plus one `userRole` check).
 - **Watchlist.** Capped at `wallets.max_active` (300). When full, a bigger new wallet
@@ -315,9 +315,9 @@ read of the flows.
 | `spot_perp_divergence` | spot and perp takers lean opposite ways (≥5% each), primary spot markets only (HYPE) |
 | `oi_change` | open interest moved ≥3% / 5% / 8% in the last closed bar, labelled long build / short build / covering / unwind |
 | `premium_extreme` | premium percentile ≥95 or ≤5 vs its trailing window |
-| `liq_cluster` | watched liquidations within 3% of the mark ≥ $25M BTC / $15M ETH / $5M SOL, HYPE |
-| `liquidations` | liquidations seen in the last closed hour ≥ $5M BTC / $3M ETH / $1M SOL, HYPE |
-| `watch_flow` | the same watched wallets moved ≥ $20M BTC / $10M ETH / $5M SOL, HYPE net in a 4h or 1d bar |
+| `liq_cluster` | watched liquidations within 3% of the mark ≥ $25M BTC / $15M ETH / $5M SOL, HYPE, ZEC |
+| `liquidations` | liquidations seen in the last closed hour ≥ $5M BTC / $3M ETH / $1M SOL, HYPE, ZEC |
+| `watch_flow` | the same watched wallets moved ≥ $20M BTC / $10M ETH / $5M SOL, HYPE, ZEC net in a 4h or 1d bar |
 | `health` | recorder down, no trade data or stale dashboard for 15 min (urgent priority) |
 
 Rules use closed bars only. A rule doesn't repeat for the same coin, timeframe and

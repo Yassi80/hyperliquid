@@ -13,9 +13,11 @@ import httpx
 import polars as pl
 import pytest
 
+from hlflows import coverage as cov
 from hlflows.aggflows.aggr import MAX_FETCH_LENGTH, AggrClient, AggrError, parse_historical
 from hlflows.aggflows.interface import SNAPSHOT_WINDOWS_MIN, AggFlows, to_market_flows
 from hlflows.config import AGG_POLL_VENUES, AggflowsConfig, Config
+from hlflows.data import TAKER_STREAM, bars_stream
 from hlflows.timeutil import DAY_MS, HOUR_MS, MINUTE_MS
 from tests.conftest import fixture_json
 
@@ -28,9 +30,13 @@ COLUMNS = ["time", "market", "close", "vbuy", "vsell", "cbuy", "csell", "lbuy", 
 
 class FakeAggr:
     """Serves /historical from 1m bars like aggr-server: stored rows resampled to the
-    requested timeframe as arrays (time in s), plus `pending` 10 s objects (time in ms)."""
+    requested timeframe as arrays (time in s), plus `pending` 10 s objects (time in ms).
 
-    def __init__(self) -> None:
+    Recorder markets ("HL:BTC") given to add() go to the recorder's tables instead (needs
+    `conn`): a 1m bar with its taker split, and coverage over `covered_ms` from its open."""
+
+    def __init__(self, conn: sqlite3.Connection | None = None) -> None:
+        self.conn = conn
         self.bars: dict[tuple[str, int], dict[str, Any]] = {}
         self.pending: list[dict[str, Any]] = []
         self.requests: list[tuple[int, int, int, list[str]]] = []
@@ -45,7 +51,12 @@ class FakeAggr:
         liq_long: float = 0.0,
         liq_short: float = 0.0,
         close: float | None = None,
+        covered_ms: int = MINUTE_MS,
     ) -> None:
+        if market.startswith("HL:"):
+            assert self.conn is not None, "FakeAggr(conn) for recorder markets"
+            add_recorder_bar(self.conn, market[3:], ts, buy, sell, trades, close, covered_ms)
+            return
         self.bars[(market, ts)] = {
             "close": close if close is not None else (100.0 if trades else None),
             "vbuy": buy,
@@ -78,6 +89,24 @@ class FakeAggr:
         results += [p for p in self.pending if p["market"] in names and frm_i <= p["time"] < to_i]
         columns = {c: i for i, c in enumerate(COLUMNS)} if out else {}
         return httpx.Response(200, json={"format": "point", "columns": columns, "results": results})
+
+
+def add_recorder_bar(
+    conn: sqlite3.Connection, market: str, ts: int, buy: float, sell: float, trades: int,
+    close: float | None = None, covered_ms: int = MINUTE_MS,
+) -> None:  # fmt: skip
+    """One recorded 1m bar with a taker split (notional buy/sell), as the recorder writes
+    it, and taker/bar coverage over [ts, ts + covered_ms)."""
+    c = close if close is not None else 100.0
+    px = c or 1.0  # sizes only
+    conn.execute(
+        """INSERT OR REPLACE INTO bars (market, res, ts, o, h, l, c, volume, n, buy_sz,
+             sell_sz, buy_ntl, sell_ntl, source) VALUES (?, '1m', ?, ?, ?, ?, ?, ?, ?, ?, ?,
+             ?, ?, 'ws')""",
+        (market, ts, c, c, c, c, (buy + sell) / px, trades, buy / px, sell / px, buy, sell),
+    )
+    for stream in (TAKER_STREAM, bars_stream("1m")):
+        cov.add_coverage(conn, stream, market, ts, ts + covered_ms)
 
 
 class Clock:
@@ -249,7 +278,7 @@ def test_client_error_status() -> None:
 
 
 def test_flow_bars_sum_basket_and_flag_missing(conn: sqlite3.Connection) -> None:
-    fake = FakeAggr()
+    fake = FakeAggr(conn)
     perp = BTC.perp_cex
     silent = "OKEX:BTC-USDT-SWAP"
     fill(fake, [m for m in perp if m != silent], T0, 10)
@@ -270,7 +299,7 @@ def test_flow_bars_sum_basket_and_flag_missing(conn: sqlite3.Connection) -> None
 
 
 def test_reference_market_outside_basket_and_no_forward_fill(conn: sqlite3.Connection) -> None:
-    fake = FakeAggr()
+    fake = FakeAggr(conn)
     fill(fake, BTC.spot_cex, T0, 3)
     fake.add("BINANCE_FUTURES:btcusdt", T0, trades=2, close=1.0)  # minute 2,3: no ref trade
     df = make_flows(conn, fake, now=T0 + HOUR_MS).get_flow_bars(
@@ -281,7 +310,7 @@ def test_reference_market_outside_basket_and_no_forward_fill(conn: sqlite3.Conne
 
 
 def test_bars_without_any_data_are_omitted(conn: sqlite3.Connection) -> None:
-    fake = FakeAggr()
+    fake = FakeAggr(conn)
     fill(fake, BTC.perp_hl, T0, 1)
     fill(fake, BTC.perp_hl, T0 + 3 * MINUTE_MS, 1)
     df = make_flows(conn, fake, now=T0 + HOUR_MS).get_flow_bars(
@@ -291,7 +320,7 @@ def test_bars_without_any_data_are_omitted(conn: sqlite3.Connection) -> None:
 
 
 def test_complete_waits_for_aggr_to_settle(conn: sqlite3.Connection) -> None:
-    fake = FakeAggr()
+    fake = FakeAggr(conn)
     fill(fake, BTC.perp_hl, T0, 3)
     f = make_flows(conn, fake, now=T0 + 3 * MINUTE_MS + 30_000)
     df = f.get_flow_bars("BTC", "perp_hl", "1m", T0)
@@ -300,7 +329,7 @@ def test_complete_waits_for_aggr_to_settle(conn: sqlite3.Connection) -> None:
 
 
 def test_thin_market_reports_within_its_silence(conn: sqlite3.Connection) -> None:
-    fake = FakeAggr()
+    fake = FakeAggr(conn)
     thin = "COINBASE:BTC-USD"
     others = [m for m in BTC.spot_cex if m != thin]
     fill(fake, others, T0, 90)
@@ -321,7 +350,7 @@ def test_thin_market_reports_within_its_silence(conn: sqlite3.Connection) -> Non
 
 
 def test_derived_baskets_and_hl_spot_from_recorder(conn: sqlite3.Connection) -> None:
-    fake = FakeAggr()
+    fake = FakeAggr(conn)
     hype = AggflowsConfig().assets["HYPE"]
     fill(fake, hype.spot_cex + hype.perp_cex + hype.perp_hl, T0, 2)
     for i in range(2):  # recorder's HYPE/spot 1m bars with taker split
@@ -349,12 +378,58 @@ def test_derived_baskets_and_hl_spot_from_recorder(conn: sqlite3.Connection) -> 
         f.get_flow_bars("DOGE", "perp_cex", "1m", T0)
 
 
+def test_hl_perp_from_recorder_partial_where_its_coverage_has_a_gap(
+    conn: sqlite3.Connection,
+) -> None:
+    # perp_hl comes from the recorder's 1m bars, not aggr-server's HYPERLIQUID:BTC.
+    fake = FakeAggr(conn)
+    assert BTC.perp_hl == ["HL:BTC"]
+    for i in range(10):
+        fake.add("HYPERLIQUID:BTC", T0 + i * MINUTE_MS, buy=1e9, sell=0.0, trades=1)  # unused
+        if i != 7:  # the recorder missed minute 7 entirely
+            fake.add("HL:BTC", T0 + i * MINUTE_MS, buy=100.0, sell=60.0, trades=4)
+    # Minute 3 has a bar but the recorder was only connected for its first 30 s.
+    conn.execute("DELETE FROM coverage WHERE market = 'BTC'")
+    for a, b in ((T0, T0 + 3 * MINUTE_MS + 30_000), (T0 + 4 * MINUTE_MS, T0 + 7 * MINUTE_MS),
+                 (T0 + 8 * MINUTE_MS, T0 + 10 * MINUTE_MS)):  # fmt: skip
+        cov.add_coverage(conn, TAKER_STREAM, "BTC", a, b)
+    f = make_flows(conn, fake, now=T0 + HOUR_MS)
+    m1 = f.get_flow_bars("BTC", "perp_hl", "1m", T0, T0 + 10 * MINUTE_MS)
+    assert m1["buy_usd"].to_list() == [100.0] * 9  # minute 7 absent, nothing filled in
+    assert m1.filter(pl.col("partial"))["ts"].to_list() == [T0 + 3 * MINUTE_MS]
+    m5 = f.get_flow_bars("BTC", "perp_hl", "5m", T0, T0 + 10 * MINUTE_MS)
+    assert m5["partial"].to_list() == [True, True]  # 3 is short, 7 is missing
+    assert m5["buy_usd"].to_list() == [500.0, 400.0]
+    assert m5["missing_markets"].to_list() == [["HL:BTC"], ["HL:BTC"]]
+
+
+def test_snapshot_flags_a_short_recorder_gap(conn: sqlite3.Connection) -> None:
+    fake = FakeAggr(conn)
+    n = 25 * 60
+    fill(fake, BTC_MARKETS, T0, n)
+    gap = T0 + (n - 30) * MINUTE_MS  # one minute the recorder wasn't connected
+    conn.execute("DELETE FROM coverage WHERE market = 'BTC'")
+    cov.add_coverage(conn, TAKER_STREAM, "BTC", T0, gap)
+    cov.add_coverage(conn, TAKER_STREAM, "BTC", gap + MINUTE_MS, T0 + n * MINUTE_MS)
+    ts = T0 + n * MINUTE_MS
+    s = make_flows(conn, fake, now=ts + HOUR_MS).get_event_snapshot("BTC", ts)
+    assert s["quality"]["missing_markets"] == ["HL:BTC"]
+    assert s["windows"]["1h"]["partial"] and s["windows"]["4h"]["partial"]
+    assert s["windows"]["1h"]["markets_reporting"] == len(BTC_MARKETS) - 1
+
+
 def test_weekly_bars_from_daily(conn: sqlite3.Connection) -> None:
-    fake = FakeAggr()
+    fake = FakeAggr(conn)
     monday = T0 - 4 * DAY_MS  # 2026-11-30
     for d in (0, 1, 3):  # Wednesday has no data at all
         fake.add(
-            "HYPERLIQUID:BTC", monday + d * DAY_MS, buy=10.0, sell=4.0, trades=2, close=float(d)
+            "HL:BTC",
+            monday + d * DAY_MS,
+            buy=10.0,
+            sell=4.0,
+            trades=2,
+            close=float(d),
+            covered_ms=DAY_MS,
         )
     f = make_flows(conn, fake, now=monday + 4 * DAY_MS + HOUR_MS)
     df = f.get_flow_bars("BTC", "perp_hl", "1w", monday + DAY_MS)
@@ -368,9 +443,9 @@ def test_weekly_bars_from_daily(conn: sqlite3.Connection) -> None:
 
 
 def test_cvd_anchored_and_tainted_by_gaps(conn: sqlite3.Connection) -> None:
-    fake = FakeAggr()
+    fake = FakeAggr(conn)
     for i in (0, 1, 3):
-        fake.add("HYPERLIQUID:BTC", T0 + i * HOUR_MS, buy=10.0, sell=4.0, trades=2)
+        fake.add("HL:BTC", T0 + i * HOUR_MS, buy=10.0, sell=4.0, trades=2, covered_ms=HOUR_MS)
     f = make_flows(conn, fake, now=T0 + 5 * HOUR_MS)
     cvd = f.get_cvd("BTC", "perp_hl", "1h", T0)
     assert cvd["cvd_usd"].to_list() == [6.0, 12.0, 18.0]
@@ -459,7 +534,7 @@ def test_oi_funding_shape_for_every_asset(conn: sqlite3.Connection) -> None:
 @pytest.fixture
 def snapshot_world(conn: sqlite3.Connection) -> Iterator[tuple[AggFlows, FakeAggr, int]]:
     """26 h of BTC flow and OI; ts = T0 + 26h + 30 s, everything settled."""
-    fake = FakeAggr()
+    fake = FakeAggr(conn)
     start = T0
     minutes = 26 * 60
     fill(fake, BTC_MARKETS, start, minutes)
@@ -539,7 +614,7 @@ def test_live_snapshot_stops_at_settled_minute(
 
 
 def test_snapshot_flags_silent_markets_and_missing_venues(conn: sqlite3.Connection) -> None:
-    fake = FakeAggr()
+    fake = FakeAggr(conn)
     silent = "OKEX:BTC-USDT"
     n = 25 * 60  # enough history for the 24h window (+ silence lookback)
     fill(fake, [m for m in BTC_MARKETS if m != silent], T0, n)
@@ -608,7 +683,7 @@ def test_v3_compares_covered_settled_hours(conn: sqlite3.Connection) -> None:
     from hlflows import coverage as cov
     from hlflows.aggflows.checks import v3
 
-    fake = FakeAggr()
+    fake = FakeAggr(conn)
     hours = 6
     for i in range(hours * 60):
         t = T0 + i * MINUTE_MS
@@ -637,7 +712,7 @@ def test_v3_pass_when_identical(conn: sqlite3.Connection) -> None:
     from hlflows import coverage as cov
     from hlflows.aggflows.checks import v3
 
-    fake = FakeAggr()
+    fake = FakeAggr(conn)
     for i in range(4 * 60):
         t = T0 + i * MINUTE_MS
         buy, sell = 500.0 + (i * 37) % 400, 450.0 + (i * 11) % 300

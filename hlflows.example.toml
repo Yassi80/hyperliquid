@@ -16,7 +16,7 @@ timeout_s = 20.0
 max_retries = 6                   # retries on 429/5xx/network errors, exponential backoff with jitter
 
 [markets]
-coins = ["BTC", "ETH", "SOL", "HYPE"]
+coins = ["BTC", "ETH", "SOL", "HYPE", "ZEC"]
 dex = ""                          # "" = canonical perp dex; name a HIP-3 dex to use it instead
 spot_quote = "USDC"
 spot_primary = ["HYPE"]           # spot markets that are a primary venue; others are low_significance
@@ -86,12 +86,14 @@ BTC = 1000000
 ETH = 500000
 SOL = 250000
 HYPE = 250000
+ZEC = 250000
 
 [wallets.qualify_ntl]             # USD; a position this large puts a wallet on the watchlist
 BTC = 500000
 ETH = 250000
 SOL = 100000
 HYPE = 100000
+ZEC = 100000
 
 [liquidation_provider]            # optional paid global liquidation stream; off by default
 name = ""                         # an adapter registered in hlflows/liquidations/providers.py
@@ -139,18 +141,21 @@ BTC = 25000000
 ETH = 15000000
 SOL = 5000000
 HYPE = 5000000
+ZEC = 5000000
 
 [alerts.liquidations_ntl]         # liquidations: USD seen in the last closed hour
 BTC = 5000000
 ETH = 3000000
 SOL = 1000000
 HYPE = 1000000
+ZEC = 1000000
 
 [alerts.watch_flow_ntl]           # watch_flow: same-wallet net change over the bar, USD
 BTC = 20000000
 ETH = 10000000
 SOL = 5000000
 HYPE = 5000000
+ZEC = 5000000
 
 [footprint]                       # taker volume per price level within each bar (dashboard)
 timeframes = ["15m", "1h"]        # 15m-1d; shown on the dashboard's price panel
@@ -162,6 +167,7 @@ BTC = 5.0                         # the dashboard merges whole multiples of it. 
 ETH = 0.25                        # After a change run `hlflows rebuild-footprint`.
 SOL = 0.02
 HYPE = 0.02
+ZEC = 0.1
 
 [aggflows]                        # cross-exchange flows (aggrflows/spec.md, docs/aggflows/)
 aggr_url = "http://127.0.0.1:3000"  # aggr-server (deploy/aggflows), local only
@@ -189,7 +195,7 @@ bitget = 11
 #             "BITGET:ZECUSDT-SPOT", "KRAKEN:ZEC/USD"]
 # perp_cex = ["BINANCE_FUTURES:zecusdt", "BYBIT:ZECUSDT", "OKEX:ZEC-USDT-SWAP",
 #             "BINANCE_FUTURES:zecusdc", "BITGET:ZECUSDT"]
-# perp_hl = ["HYPERLIQUID:ZEC"]
+# perp_hl = ["HL:ZEC"]             # "HL:<market>" = the recorder's bars (needs ZEC in markets.coins)
 # oi_venues = { binance = "ZECUSDT", bybit = "ZECUSDT", okx = "ZEC-USDT-SWAP", bitget = "ZECUSDT",
 #               hl = "ZEC" }
 # thin_markets = ["COINBASE:ZEC-USD"]

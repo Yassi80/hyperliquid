@@ -167,8 +167,9 @@
     <p class="note" id="aggerr" hidden></p>
     <div id="aggchart" role="img" aria-label="Cross-exchange flow charts"></div>
     <div id="aggtable" hidden class="scroll"></div>
-    <p class="note">Binance, Bybit, OKX, Coinbase, Bitget, Kraken and Hyperliquid trades via aggr-server, in USD. Baskets: spot CEX, spot HL
-      (HYPE only, from this app's recorder), perp CEX, perp HL. Faded delta bars are partial: some market of the basket
+    <p class="note">Binance, Bybit, OKX, Coinbase, Bitget and Kraken trades via aggr-server; Hyperliquid trades from this app's
+      recorder; all in USD. Baskets: spot CEX, spot HL (HYPE only), perp CEX, perp HL. An HL bar counts only if the recorder
+      was connected for all of it. Faded delta bars are partial: some market of the basket
       reported nothing in that bar (the readout names it). CVD starts at 0 at the weekly or monthly open; its line turns
       dotted from the first bar that is partial or has no data (e.g. before collection started), since from there on it
       is missing flow. OI is the sum of the venues polled in the bar (Binance, Bybit, OKX, Bitget, HL; USDT perps); funding is weighted by

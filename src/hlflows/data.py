@@ -97,8 +97,10 @@ def load_bars(
     start: int,
     end: int | None = None,
     week_start: str = "monday",
+    now: int | None = None,
 ) -> pl.DataFrame:
-    """OHLCV + taker split per `tf` bar for bars opening in [start, end).
+    """OHLCV + taker split per `tf` bar for bars opening in [start, end). `now` (default:
+    the wall clock) is where open bars and their coverage spans end.
 
     Columns: ts, o, h, l, c, volume, n, buy_sz, sell_sz, delta, buy_ntl, sell_ntl,
     res (stored resolution used for OHLCV), complete (coverage spans the bar),
@@ -110,12 +112,12 @@ def load_bars(
     keeps its delta with `taker_cov` < 1 and quality `taker_partial`; it is None only when
     no minute in the bar has a taker split. Bars with no data at any resolution are omitted.
     """
-    end = now_ms() if end is None else end
+    now = now_ms() if now is None else now
+    end = now if end is None else end
     starts = bucket_starts(tf, start, end, week_start)
     if not starts:
         return _empty_bars()
     span_start, span_end = starts[0], next_bucket_start(starts[-1], tf)
-    now = now_ms()
 
     significance = conn.execute(
         "SELECT significance FROM markets WHERE market = ?", (market,)

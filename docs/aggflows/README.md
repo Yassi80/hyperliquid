@@ -124,9 +124,12 @@ card says so and still draws OI and funding (they come from the database).
   `deviations.md`). What matters is the shape (spot vs perp, direction, divergence), not
   matching absolute totals. OI and funding cover the USDT perps only (not Binance USDC).
 - **Reconnects and restarts:** after a reconnect aggr-server refills the gap from the
-  venue's REST trade history: exactly for OKX and Binance (with our patches 0003/0004, see
-  `deviations.md`), Coinbase and Kraken; only the latest 1000 trades for Bybit; not at all
-  for Bitget and Hyperliquid. A market silent for a whole bar shows as partial; a minute that was only
-  partly refilled does not (yet) — it still counts as reporting.
-- **HL ZEC OI/funding** isn't recorded yet (the recorder doesn't track ZEC), so ZEC's OI
-  rows and snapshots always list `hl` as a missing venue.
+  venue's REST trade history: exactly for OKX, Binance and Bitget (with our patches
+  0003/0004/0006, see `deviations.md`), Coinbase and Kraken; only the latest 1000 trades for
+  Bybit. A market silent for a whole bar shows as partial; a minute that was only partly
+  refilled does not (yet) — it still counts as reporting.
+- **Hyperliquid** has no public trade history, so nothing can refill an HL gap. The HL
+  baskets (`HL:<coin>`, `HL:HYPE/spot`) therefore come from this app's recorder, not from
+  aggr-server: it runs redundant connections and records every minute it missed, so an HL
+  bar counts as reporting only if the recorder's taker coverage spans all of it.
+  aggr-server still collects `HYPERLIQUID:<coin>` for the V3 cross-check.

@@ -154,9 +154,9 @@ or the existing app actually does, and what we do.
   fields `hl_liq_long_usd_partial` / `hl_liq_short_usd_partial`.
 
 ### HL ZEC OI and funding
-- Spec 7.2: HL OI/funding come from the existing collector. It doesn't record ZEC.
-- We do: ZEC's `hl` venue is reported missing (quality flag) until it's added to the
-  recorder's coins or to the poller.
+- Spec 7.2: HL OI/funding come from the existing collector. It didn't record ZEC.
+- Until 2026-12-06 ZEC's `hl` venue was reported missing. Since then ZEC is one of the
+  recorder's default coins (owner's choice), so its OI, funding and trades are recorded.
 
 ### Binance liquidations stream path
 - Binance serves `forceOrder` streams on `wss://fstream.binance.com/market/ws`; the old
@@ -232,8 +232,8 @@ or the existing app actually does, and what we do.
   joins and are dotted before it.
 - **Recovery after a reconnect:** Kraken spot refills from `/0/public/Trades` (checked
   exact by `recovery-live.js`, within Kraken's VWAP rounding); Binance USDC uses the
-  patched Binance code (checked exact). Bitget's connector has no `getMissingTrades`: a
-  Bitget blackout is lost, like Hyperliquid's.
+  patched Binance code (checked exact). Bitget's connector had no `getMissingTrades`;
+  patch 0006 adds one (next section).
 - **Bitget liquidation side (V4):** Bitget's `side` is the liquidated position's side, which
   aggr-server's connector flips into the forced order's side. Checked on 15 live messages
   (2026-12-05 23:06–23:13 UTC): every `sell` was priced above that minute's candle high
@@ -242,4 +242,40 @@ or the existing app actually does, and what we do.
 - **Market ids with "/":** `KRAKEN:XBT/USD` must be percent-encoded in `/historical` URLs
   (aggr-server's route matches `[^/]*` on the raw path, then decodes). `AggrClient`,
   `validate.py` and `check.sh` encode each id.
+
+## 2026-12-06: recovery for Bitget; Hyperliquid baskets from the recorder
+
+### Bitget recovery (patch 0006)
+- aggr-server only refills a blackout for connectors with `getMissingTrades`; `bitget.js`
+  had none.
+- `patches/0006-…` adds it: `/api/v2/{mix,spot}/market/fills-history` (public, newest
+  first, up to 1000 per page, at least 3 days back), paged back by trade id (`idLessThan`)
+  within [last trade received, reconnect]; trades emitted oldest first; HTTP 429 waits
+  `Retry-After` (default 1 s) and resumes, up to 5 times. Coin-margined contracts are not
+  refilled (not collected).
+- Checked 2026-12-05: a minute rebuilt this way equals Bitget's candle quote volume
+  (0.00000%, perp and spot, also 3 days back), and all 318 trades of a 20 s websocket
+  recording were in the REST history with the same trade id and side. `recovery-live.js`:
+  Bitget perp BTCUSDT (3 min), spot BTCUSDT (5 min) and HYPEUSDT with a forced 429, all exact.
+- Once, the Binance futures BTCUSDT case of `recovery-live.js` came up −0.057% (23:40 UTC);
+  replaying the same minutes afterwards was exact, and three more full runs passed 10/10.
+  Binance's REST trade history was briefly behind its candles; a live recovery at that
+  moment would have been as short.
+
+### Hyperliquid: from the recorder, not aggr-server
+- Spec 5.6: perp_hl = `HYPERLIQUID:<X>` (aggr-server).
+- Hyperliquid has no public trade history (`recentTrades` returns the last 10 trades; the
+  S3 archive is delayed and requester-pays), so aggr-server can't refill an HL gap, and it
+  doesn't know it had one: a short HL minute counted as reporting.
+- We do: perp_hl = `HL:<coin>`, the recorder's 1m bars with their taker split (like
+  spot_hl), summed by `data.load_bars`. The recorder runs redundant websocket connections
+  and records its own gaps (`coverage`, stream `taker_1m`). An `HL:` market reports a bar
+  only if that coverage spans the whole bar; in snapshots it is missing from a window if
+  any minute of it isn't covered. Bars with no taker split at all are left out.
+- aggr-server keeps collecting `HYPERLIQUID:<coin>`: V3 compares it with the recorder.
+- ZEC was added to the recorder's default coins for this (owner's choice, 2026-12-06), with
+  SOL's thresholds (similar HL OI: $238M vs $248M on 2026-12-05) and a 0.1 footprint tick.
+- Per-coin tables (`wallets.qualify_ntl`, `large_trade_ntl`, the `alerts.*_ntl` tables,
+  `footprint.tick`) from a config that lacks a coin now use the built-in value for it,
+  so adding a coin to `markets.coins` is the only edit an older config needs.
 

@@ -78,11 +78,11 @@ class WalletsConfig(msgspec.Struct, forbid_unknown_fields=True):
     probe_weight_per_min: int = 120
     # A trade at least this large (USD) moves its addresses to the front of the probe queue.
     large_trade_ntl: dict[str, float] = msgspec.field(
-        default_factory=lambda: {"BTC": 1e6, "ETH": 5e5, "SOL": 2.5e5, "HYPE": 2.5e5}
+        default_factory=lambda: {"BTC": 1e6, "ETH": 5e5, "SOL": 2.5e5, "HYPE": 2.5e5, "ZEC": 2.5e5}
     )
     # A position at least this large (USD) in a coin qualifies a wallet for the watchlist.
     qualify_ntl: dict[str, float] = msgspec.field(
-        default_factory=lambda: {"BTC": 5e5, "ETH": 2.5e5, "SOL": 1e5, "HYPE": 1e5}
+        default_factory=lambda: {"BTC": 5e5, "ETH": 2.5e5, "SOL": 1e5, "HYPE": 1e5, "ZEC": 1e5}
     )
     reprobe_days: float = 7.0
     dormant_after_h: float = 24.0
@@ -139,15 +139,15 @@ class AlertsConfig(msgspec.Struct, forbid_unknown_fields=True):
     # liq_cluster: watched positions liquidating within this distance of the mark (USD)
     liq_cluster_distance_pct: float = 3.0
     liq_cluster_ntl: dict[str, float] = msgspec.field(
-        default_factory=lambda: {"BTC": 25e6, "ETH": 15e6, "SOL": 5e6, "HYPE": 5e6}
+        default_factory=lambda: {"BTC": 25e6, "ETH": 15e6, "SOL": 5e6, "HYPE": 5e6, "ZEC": 5e6}
     )
     # liquidations: liquidations seen in the last closed 1h bar (USD)
     liquidations_ntl: dict[str, float] = msgspec.field(
-        default_factory=lambda: {"BTC": 5e6, "ETH": 3e6, "SOL": 1e6, "HYPE": 1e6}
+        default_factory=lambda: {"BTC": 5e6, "ETH": 3e6, "SOL": 1e6, "HYPE": 1e6, "ZEC": 1e6}
     )
     # watch_flow: same-wallet watchlist net position change over the last closed bar (USD)
     watch_flow_ntl: dict[str, float] = msgspec.field(
-        default_factory=lambda: {"BTC": 20e6, "ETH": 10e6, "SOL": 5e6, "HYPE": 5e6}
+        default_factory=lambda: {"BTC": 20e6, "ETH": 10e6, "SOL": 5e6, "HYPE": 5e6, "ZEC": 5e6}
     )
     watch_flow_timeframes: list[str] = msgspec.field(default_factory=lambda: ["4h", "1d"])
     # health: recorder or data older than this (minutes)
@@ -173,7 +173,7 @@ class LiquidationProviderConfig(msgspec.Struct, forbid_unknown_fields=True):
 
 
 class MarketsConfig(msgspec.Struct, forbid_unknown_fields=True):
-    coins: list[str] = msgspec.field(default_factory=lambda: ["BTC", "ETH", "SOL", "HYPE"])
+    coins: list[str] = msgspec.field(default_factory=lambda: ["BTC", "ETH", "SOL", "HYPE", "ZEC"])
     # Empty string = the canonical perp dex. HIP-3 builder dexes are ignored unless named here.
     dex: str = ""
     # Perp coin -> spot base token on Hyperliquid. Coins missing here get no spot market.
@@ -208,10 +208,10 @@ class FootprintConfig(msgspec.Struct, forbid_unknown_fields=True):
 
     # Price step (USD) the recorder stores footprint volume at, per coin; its spot market
     # uses the same. The dashboard merges levels into whole multiples of it, so finer only
-    # costs rows. Coins missing here get no footprint. After a change, run
+    # costs rows. Coins missing here use the built-in step. After a change, run
     # `hlflows rebuild-footprint` so older bars use the new step too.
     tick: dict[str, float] = msgspec.field(
-        default_factory=lambda: {"BTC": 5.0, "ETH": 0.25, "SOL": 0.02, "HYPE": 0.02}
+        default_factory=lambda: {"BTC": 5.0, "ETH": 0.25, "SOL": 0.02, "HYPE": 0.02, "ZEC": 0.1}
     )
     timeframes: list[str] = msgspec.field(default_factory=lambda: ["15m", "1h"])
     levels: int = 24  # price levels in a typical (median-range) bar on the dashboard
@@ -259,7 +259,9 @@ def _agg_asset(coin: str, ref: str, coinbase: bool = True, bybit_spot: bool = Tr
             f"BINANCE_FUTURES:{lo}usdc",
             f"BITGET:{coin}USDT",
         ],
-        perp_hl=[f"HYPERLIQUID:{coin}"],
+        # From the recorder (it tracks its own gaps); aggr-server still collects
+        # HYPERLIQUID:<coin> for the V3 cross-check.
+        perp_hl=[f"HL:{coin}"],
         oi_venues={
             "binance": f"{coin}USDT",
             "bybit": f"{coin}USDT",
@@ -335,6 +337,16 @@ class Config(msgspec.Struct, forbid_unknown_fields=True):
             raise ValueError("rate_limit.ceiling_pct must be in (0, 100]")
         if self.funding.percentile_window_days < 1:
             raise ValueError("funding.percentile_window_days must be >= 1")
+        # A per-coin table from a config written before a coin was added lacks it: use the
+        # built-in value for the coins it leaves out.
+        w0, a0, f0 = WalletsConfig(), AlertsConfig(), FootprintConfig()
+        w, al = self.wallets, self.alerts
+        w.qualify_ntl = {**w0.qualify_ntl, **w.qualify_ntl}
+        w.large_trade_ntl = {**w0.large_trade_ntl, **w.large_trade_ntl}
+        al.liq_cluster_ntl = {**a0.liq_cluster_ntl, **al.liq_cluster_ntl}
+        al.liquidations_ntl = {**a0.liquidations_ntl, **al.liquidations_ntl}
+        al.watch_flow_ntl = {**a0.watch_flow_ntl, **al.watch_flow_ntl}
+        self.footprint.tick = {**f0.tick, **self.footprint.tick}
         for name, table in (("qualify_ntl", self.wallets.qualify_ntl),
                             ("large_trade_ntl", self.wallets.large_trade_ntl)):  # fmt: skip
             missing = set(self.markets.coins) - set(table)

@@ -10,11 +10,11 @@ Since 2026-12-04 16:32:44 UTC (39 markets):
 
 | Asset | spot_cex | perp_cex | perp_hl | spot_hl (existing collector) |
 |---|---|---|---|---|
-| BTC | BINANCE:btcusdt, COINBASE:BTC-USD, OKEX:BTC-USDT, BYBIT:BTCUSDT-SPOT | BINANCE_FUTURES:btcusdt, BYBIT:BTCUSDT, OKEX:BTC-USDT-SWAP | HYPERLIQUID:BTC | — (UBTC is `low_significance`) |
-| ETH | BINANCE:ethusdt, COINBASE:ETH-USD, OKEX:ETH-USDT, BYBIT:ETHUSDT-SPOT | BINANCE_FUTURES:ethusdt, BYBIT:ETHUSDT, OKEX:ETH-USDT-SWAP | HYPERLIQUID:ETH | — |
-| SOL | BINANCE:solusdt, COINBASE:SOL-USD, OKEX:SOL-USDT, BYBIT:SOLUSDT-SPOT | BINANCE_FUTURES:solusdt, BYBIT:SOLUSDT, OKEX:SOL-USDT-SWAP | HYPERLIQUID:SOL | — |
-| HYPE | BINANCE:hypeusdt, COINBASE:HYPE-USD, OKEX:HYPE-USDT, BYBIT:HYPEUSDT-SPOT | BINANCE_FUTURES:hypeusdt, BYBIT:HYPEUSDT, OKEX:HYPE-USDT-SWAP | HYPERLIQUID:HYPE | `HYPE/spot` (@107, HYPE/USDC) |
-| ZEC | BINANCE:zecusdt, COINBASE:ZEC-USD, OKEX:ZEC-USDT | BINANCE_FUTURES:zecusdt, BYBIT:ZECUSDT, OKEX:ZEC-USDT-SWAP | HYPERLIQUID:ZEC | — |
+| BTC | BINANCE:btcusdt, COINBASE:BTC-USD, OKEX:BTC-USDT, BYBIT:BTCUSDT-SPOT | BINANCE_FUTURES:btcusdt, BYBIT:BTCUSDT, OKEX:BTC-USDT-SWAP | HYPERLIQUID:BTC → `HL:BTC` (recorder) since 2026-12-06 | — (UBTC is `low_significance`) |
+| ETH | BINANCE:ethusdt, COINBASE:ETH-USD, OKEX:ETH-USDT, BYBIT:ETHUSDT-SPOT | BINANCE_FUTURES:ethusdt, BYBIT:ETHUSDT, OKEX:ETH-USDT-SWAP | HYPERLIQUID:ETH → `HL:ETH` (recorder) since 2026-12-06 | — |
+| SOL | BINANCE:solusdt, COINBASE:SOL-USD, OKEX:SOL-USDT, BYBIT:SOLUSDT-SPOT | BINANCE_FUTURES:solusdt, BYBIT:SOLUSDT, OKEX:SOL-USDT-SWAP | HYPERLIQUID:SOL → `HL:SOL` (recorder) since 2026-12-06 | — |
+| HYPE | BINANCE:hypeusdt, COINBASE:HYPE-USD, OKEX:HYPE-USDT, BYBIT:HYPEUSDT-SPOT | BINANCE_FUTURES:hypeusdt, BYBIT:HYPEUSDT, OKEX:HYPE-USDT-SWAP | HYPERLIQUID:HYPE → `HL:HYPE` (recorder) since 2026-12-06 | `HYPE/spot` (@107, HYPE/USDC) |
+| ZEC | BINANCE:zecusdt, COINBASE:ZEC-USD, OKEX:ZEC-USDT | BINANCE_FUTURES:zecusdt, BYBIT:ZECUSDT, OKEX:ZEC-USDT-SWAP | HYPERLIQUID:ZEC → `HL:ZEC` (recorder) since 2026-12-06 | — |
 
 Added 2026-12-06 (owner's request; why and what was left out: `deviations.md`, "more venues
 than the spec's four"). Collection starts at the deploy: **start time: fill in from the
@@ -62,7 +62,7 @@ BINANCE:zecusdc, KRAKEN:ZEC/USD, KRAKEN:SOL/USD. Same 24 h test once they have a
 | Symbols match, connect | local aggr-server, `debug: true`, 64 pairs | ✅ 2026-12-05 23:05 UTC: no `couldn't match`, 64/64 connected |
 | Every market trades every minute | `check.sh 3` (local) | ✅ 64/64 |
 | Volume vs venue candles | `validate.py --tf 1m` (local; BTC rows + ad hoc HYPE/ZEC/ETH/SOL) | ✅ 23:06–23:10: ±0.00% for every full minute (Kraken ±0.01%: its VWAP is rounded); the start minute was short, as expected |
-| Recovery after a reconnect | `tests/recovery-live.js` (Kraken XBT/USD, Binance futures BTCUSDC) | ✅ 7/7 (Bitget has no recovery) |
+| Recovery after a reconnect | `tests/recovery-live.js` (Kraken XBT/USD, Binance futures BTCUSDC; Bitget perp/spot + forced 429 with patch 0006) | ✅ 10/10 |
 | V4 Bitget liquidation side | 3 live Bitget messages through `bitget.js` (`tests/test_aggflows_v4_node.py`) | ✅ 11/11 with Binance and Bybit |
 | Bitget OI/funding | `hlflows aggpoller --once` (local) | ✅ 20/20 rows ok; HYPE 4 h interval picked up |
 | Bitget OI vs Coinglass (V6) | owner, with the Phase 2 V6 query | pending |

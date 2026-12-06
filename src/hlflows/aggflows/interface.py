@@ -10,9 +10,11 @@ Rules (spec 3): UTC, ms epoch, a bar's ts is its open. Nothing is interpolated o
 forward-filled: a market or venue without data in a bar is left out of that bar's sums and
 the bar is flagged partial. get_event_snapshot(ts) only uses data known by ts.
 
-Baskets: spot_cex, perp_cex, perp_hl (aggr-server markets), spot_hl (HL spot bars from the
-existing recorder, e.g. HYPE/spot, labelled "HL:HYPE/spot"), and the derived spot_all =
-spot_cex + spot_hl and perp_all = perp_cex + perp_hl.
+Baskets: spot_cex, perp_cex (aggr-server markets), perp_hl and spot_hl (Hyperliquid, from
+the existing recorder's 1m bars: "HL:BTC", "HL:HYPE/spot"), and the derived spot_all =
+spot_cex + spot_hl and perp_all = perp_cex + perp_hl. A recorder market reports a bar only
+if the recorder's taker coverage spans the whole bar (it knows its own gaps, which
+aggr-server doesn't); an aggr-server market reports a bar it traded in.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ import polars as pl
 from hlflows.aggflows import normalize
 from hlflows.aggflows.aggr import AGGR_TIMEFRAMES_MS, SETTLE_MS, AggrClient
 from hlflows.config import AGG_OI_VENUES, AggAssetConfig, AggflowsConfig, Config
-from hlflows.data import bucket_expr, bucket_starts
+from hlflows.data import bucket_expr, bucket_starts, load_bars
 from hlflows.timeutil import (
     DAY_MS,
     HOUR_MS,
@@ -43,7 +45,7 @@ BASKETS = ("spot_cex", "spot_hl", "perp_cex", "perp_hl", "spot_all", "perp_all")
 DERIVED_BASKETS = {"spot_all": ("spot_cex", "spot_hl"), "perp_all": ("perp_cex", "perp_hl")}
 CALENDAR_TIMEFRAMES = ("1w", "1M")  # summed from 1d bars here (spec 7.2)
 FLOW_TIMEFRAMES = (*AGGR_TIMEFRAMES_MS, *CALENDAR_TIMEFRAMES)
-HL_SPOT_PREFIX = "HL:"  # spot_hl markets come from the recorder's bars table
+HL_PREFIX = "HL:"  # "HL:<market>": a market of the recorder's bars table (perp_hl, spot_hl)
 SNAPSHOT_WINDOWS_MIN = {"1h": 60, "4h": 240, "24h": 1440}
 # get_event_snapshot: OI "at" a moment is the latest ok poll in the minutes before it, at most
 # this many minutes old (polls are per minute; one failed poll shouldn't blank a venue).
@@ -59,6 +61,8 @@ MARKET_FLOW_SCHEMA: dict[str, Any] = {
     "trades": pl.Int64,
     "liq_long_usd": pl.Float64,
     "liq_short_usd": pl.Float64,
+    # Recorder markets: the taker split covers the whole bar. None for aggr-server markets.
+    "covered": pl.Boolean,
 }
 FLOW_SCHEMA: dict[str, Any] = {
     "ts": pl.Int64,
@@ -109,6 +113,7 @@ def to_market_flows(bars: pl.DataFrame) -> pl.DataFrame:
         (pl.col("cbuy") + pl.col("csell")).round().cast(pl.Int64).alias("trades"),
         pl.col("lsell").alias("liq_long_usd"),
         pl.col("lbuy").alias("liq_short_usd"),
+        pl.lit(None, dtype=pl.Boolean).alias("covered"),
     )
 
 
@@ -157,64 +162,49 @@ class AggFlows:
             ) from None
 
     def basket_markets(self, asset: str, basket: str) -> list[str]:
-        """Markets in `basket` for `asset`; recorder spot markets as "HL:<market>"."""
+        """Markets in `basket` for `asset`; recorder markets as "HL:<market>"."""
         a = self.asset(asset)
         if basket not in BASKETS:
             raise ValueError(f"unknown basket {basket!r}; choose from {', '.join(BASKETS)}")
         out: list[str] = []
         for part in DERIVED_BASKETS.get(basket, (basket,)):
             if part == "spot_hl":
-                out += [HL_SPOT_PREFIX + a.spot_hl] if a.spot_hl else []
+                out += [HL_PREFIX + a.spot_hl] if a.spot_hl else []
             else:
                 out += getattr(a, part)
         return list(dict.fromkeys(out))
 
-    def _hl_spot_flows(self, label: str, tf_ms: int, start: int, end: int) -> pl.DataFrame:
-        """Recorded 1m HL spot bars with a taker split, summed to `tf_ms`. HL spot has no
-        liquidations."""
-        rows = self.conn.execute(
-            """SELECT ts, c, n, buy_ntl, sell_ntl FROM bars
-               WHERE market = ? AND res = '1m' AND ts >= ? AND ts < ? AND buy_ntl IS NOT NULL
-               ORDER BY ts""",
-            (label.removeprefix(HL_SPOT_PREFIX), start, end),
-        ).fetchall()
-        df = pl.DataFrame(
-            [tuple(r) for r in rows],
-            schema={"ts": pl.Int64, "c": pl.Float64, "n": pl.Int64,
-                    "buy_ntl": pl.Float64, "sell_ntl": pl.Float64},
-            orient="row",
-        )  # fmt: skip
-        return (
-            df.with_columns(((pl.col("ts") // tf_ms) * tf_ms).alias("bucket"))
-            .group_by("bucket")
-            .agg(
-                pl.col("c").last().alias("close"),
-                pl.col("buy_ntl").sum().alias("buy_usd"),
-                pl.col("sell_ntl").sum().alias("sell_usd"),
-                pl.col("n").sum().alias("trades"),
-            )
-            .select(
-                pl.lit(label).alias("market"),
-                pl.col("bucket").alias("ts"),
-                "close",
-                "buy_usd",
-                "sell_usd",
-                "trades",
-                pl.lit(0.0).alias("liq_long_usd"),
-                pl.lit(0.0).alias("liq_short_usd"),
-            )
-            .cast(MARKET_FLOW_SCHEMA)  # type: ignore[arg-type]
-        )
+    def _hl_flows(self, label: str, tf_ms: int, start: int, end: int) -> pl.DataFrame:
+        """A recorder market's taker flow per `tf_ms` bar, from its 1m bars (data.load_bars).
+        Bars without any taker split are left out; covered = the taker split spans the
+        whole bar (up to now). The recorder has no liquidations here (see
+        get_hl_liquidations)."""
+        tf = TIMEFRAMES[next(n for n, ms in AGGR_TIMEFRAMES_MS.items() if ms == tf_ms)]
+        bars = load_bars(
+            self.conn, label.removeprefix(HL_PREFIX), tf, start, end, self.week_start,
+            now=self._now(),
+        ).filter(pl.col("buy_ntl").is_not_null())  # fmt: skip
+        return bars.select(
+            pl.lit(label).alias("market"),
+            "ts",
+            pl.col("c").alias("close"),
+            pl.col("buy_ntl").alias("buy_usd"),
+            pl.col("sell_ntl").alias("sell_usd"),
+            pl.col("n").alias("trades"),
+            pl.lit(0.0).alias("liq_long_usd"),
+            pl.lit(0.0).alias("liq_short_usd"),
+            pl.col("taker").alias("covered"),
+        ).cast(MARKET_FLOW_SCHEMA)  # type: ignore[arg-type]
 
     def market_flows(self, markets: list[str], tf_ms: int, start: int, end: int) -> pl.DataFrame:
         """Per-market flow bars opening in [floor(start), end) (MARKET_FLOW_SCHEMA)."""
-        aggr_markets = [m for m in markets if not m.startswith(HL_SPOT_PREFIX)]
+        aggr_markets = [m for m in markets if not m.startswith(HL_PREFIX)]
         frames = [pl.DataFrame(schema=MARKET_FLOW_SCHEMA)]
         if aggr_markets:
             frames.append(to_market_flows(self.aggr.bars(aggr_markets, tf_ms, start, end)))
         for m in markets:
-            if m.startswith(HL_SPOT_PREFIX):
-                frames.append(self._hl_spot_flows(m, tf_ms, floor_ms(start, tf_ms), end))
+            if m.startswith(HL_PREFIX):
+                frames.append(self._hl_flows(m, tf_ms, floor_ms(start, tf_ms), end))
         return pl.concat(frames).filter(
             (pl.col("ts") >= floor_ms(start, tf_ms)) & (pl.col("ts") < end)
         )
@@ -231,9 +221,10 @@ class AggFlows:
     ) -> pl.DataFrame:
         """Basket flow per bar opening in [start, end) (FLOW_SCHEMA), oldest first.
 
-        Basket values sum the basket's markets for the same bar. A market reports a bar if
-        it traded in it, or (thin markets) if its last trade was at most thin_silence_min
-        before the bar's close. Bars where no basket market has data are omitted.
+        Basket values sum the basket's markets for the same bar. An aggr-server market
+        reports a bar if it traded in it, or (thin markets) if its last trade was at most
+        thin_silence_min before the bar's close; a recorder market ("HL:...") if its taker
+        coverage spans the bar. Bars where no basket market has data are omitted.
         complete is False until aggr-server has settled the bar (close + 2 min)."""
         if timeframe in CALENDAR_TIMEFRAMES:
             return self._calendar_flow_bars(asset, basket, timeframe, start_ms, end_ms)
@@ -297,7 +288,7 @@ class AggFlows:
         rows = []
         for ts in sorted(by_ts):
             bars = by_ts[ts]
-            reporting = {b["market"] for b in bars if b["trades"] > 0}
+            reporting = {b["market"] for b in bars if b["trades"] > 0 and b["covered"] is not False}
             bar_ref = min(ts + tf_ms, now)
             for m in thin - reporting:
                 i = bisect.bisect_right(traded[m], ts) - 1
@@ -592,9 +583,10 @@ class AggFlows:
 
         The windows end at window_end_ms: ts_ms floored to the minute, or for a live call
         the newest minute aggr-server has settled (2 min ago), whichever is earlier, so the
-        last minutes are never half-counted. Window quality: a market is missing if it
-        went silent (no trades for silence_min, thin_silence_min if thin) inside the
-        window; an OI venue is missing if it has no ok poll at either end of the window."""
+        last minutes are never half-counted. Window quality: an aggr-server market is
+        missing if it went silent (no trades for silence_min, thin_silence_min if thin)
+        inside the window, a recorder market if its taker coverage misses any minute of it;
+        an OI venue is missing if it has no ok poll at either end of the window."""
         a = self.asset(asset)
         now = self._now()
         end = floor_ms(min(ts_ms, now - SETTLE_MS), MINUTE_MS)
@@ -617,6 +609,9 @@ class AggFlows:
         traded: dict[str, set[int]] = {}
         for m, t in mf.filter(pl.col("trades") > 0).select("market", "ts").iter_rows():
             traded.setdefault(m, set()).add(t)
+        covered: dict[str, set[int]] = {}  # recorder markets: minutes their coverage spans
+        for m, t in mf.filter(pl.col("covered")).select("market", "ts").iter_rows():
+            covered.setdefault(m, set()).add(t)
 
         venues = self.oi_venues(asset)
         oi_from = end - (max(SNAPSHOT_WINDOWS_MIN.values()) + OI_TOLERANCE_MIN + 1) * MINUTE_MS
@@ -663,6 +658,11 @@ class AggFlows:
             both = [v for v in venues if v in oi_end and v in oi_start]
             missing_venues |= {v for v in venues if v not in oi_start}
             silent = self._silent_markets(traded, markets, thin, start, end, history_from)
+            silent += [
+                m for m in markets
+                if m.startswith(HL_PREFIX) and m not in silent
+                and any(t not in covered.get(m, ()) for t in range(start, end, MINUTE_MS))
+            ]  # fmt: skip
             missing_markets |= set(silent)
             windows[name] = {
                 "spot_delta_usd": spot_buy - spot_sell,

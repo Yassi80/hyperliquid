@@ -37,7 +37,9 @@ def test_decode_rejects_missing_fields() -> None:
 def test_resolve_markets_from_fixtures() -> None:
     meta = t.decode(fixture_bytes("metaAndAssetCtxs.json"), t.MetaAndAssetCtxs).meta
     spot = t.decode(fixture_bytes("spotMeta.json"), t.SpotMeta)
-    markets, warnings = resolve_markets(MarketsConfig(), meta, spot)
+    # The fixture (recorded before ZEC was a default coin) lists the four older coins.
+    cfg = MarketsConfig(coins=["BTC", "ETH", "SOL", "HYPE"])
+    markets, warnings = resolve_markets(cfg, meta, spot)
     assert warnings == []
     by_id = {m.market: m for m in markets}
     assert by_id["HYPE/spot"].hl_name == "@107" and by_id["HYPE/spot"].significance == "normal"

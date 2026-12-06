@@ -41,8 +41,9 @@ LIMITATIONS = [
     "USDT, USD and USDC quotes are all treated as $1.",
     "Seven venues (Binance, Bybit, OKX, Coinbase, Bitget, Kraken, HL) cover less than "
     "Coinglass: read the shape (spot vs perp, direction, divergence), not absolute totals.",
-    "After a reconnect, Bitget and HL trades missed are not recovered and Bybit only its last "
-    "1000: a bar can then be short without being flagged partial.",
+    "After a reconnect, CEX trades are refilled from each venue's history (Bybit only its "
+    "last 1000): a Bybit bar can then be short without being flagged partial. HL has no "
+    "trade history: HL bars come from the recorder, which flags every minute it missed.",
 ]
 
 

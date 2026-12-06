@@ -1,0 +1,104 @@
+diff --git a/src/exchanges/bitget.js b/src/exchanges/bitget.js
+index 17a5380..2cef611 100644
+--- a/src/exchanges/bitget.js
++++ b/src/exchanges/bitget.js
+@@ -1,5 +1,6 @@
+ const Exchange = require('../exchange')
+-const { sleep } = require('../helper')
++const axios = require('axios')
++const { sleep, getHms } = require('../helper')
+ 
+ const SPOT_PAIR_REGEX = /-SPOT$/
+ 
+@@ -244,6 +245,91 @@ class Bitget extends Exchange {
+     }
+   }
+ 
++  /**
++   * aggflows patch 0006: refill a websocket blackout from Bitget's public trade history.
++   * fills-history returns the newest trades first, up to 1000 per page; older pages are
++   * fetched by trade id (idLessThan), so no fill of a busy millisecond is skipped. Trades
++   * are kept while range.from < ts < range.to, as the other connectors do. Coin-margined
++   * contracts are not refilled (their REST size unit differs from the websocket's).
++   */
++  async getMissingTrades(range, totalRecovered = 0) {
++    const type = this.types[range.pair]
++    const productType = { 'usdt-futures': 'USDT-FUTURES', 'usdc-futures': 'USDC-FUTURES' }[type]
++
++    if (type !== 'spot' && !productType) {
++      console.log(`[${this.id}.recoverMissingTrades] no recovery for ${range.pair} (${type})`)
++      return totalRecovered
++    }
++
++    const symbol = this.formatLocalToRemotePair(range.pair, type)
++    const endpoint =
++      (type === 'spot'
++        ? `https://api.bitget.com/api/v2/spot/market/fills-history?symbol=${symbol}`
++        : `https://api.bitget.com/api/v2/mix/market/fills-history?symbol=${symbol}&productType=${productType}`) +
++      `&limit=1000&startTime=${Math.floor(range.from)}&endTime=${Math.ceil(range.to)}` +
++      (range.cursor ? `&idLessThan=${range.cursor}` : '')
++
++    let page
++
++    try {
++      const response = await axios.get(endpoint)
++
++      if (response.data.code !== '00000') {
++        throw new Error(`code ${response.data.code} ${response.data.msg}`)
++      }
++
++      page = response.data.data || []
++    } catch (err) {
++      const status = err.response && err.response.status
++      range.retries = range.retries || 0
++
++      if (status === 429 && range.retries < 5) {
++        range.retries++
++        const wait = 1000 * (+(err.response.headers || {})['retry-after'] || 1)
++        console.log(
++          `[${this.id}] 429 while recovering ${range.pair}, retry ${range.retries}/5 in ${wait / 1000}s`
++        )
++        await sleep(wait)
++        return this.getMissingTrades(range, totalRecovered)
++      }
++
++      console.error(`[${this.id}] failed to get missing trades on ${range.pair}:`, err.message)
++      return totalRecovered
++    }
++
++    const trades = page
++      .filter(trade => +trade.ts > range.from && +trade.ts < range.to)
++      .map(trade => ({
++        exchange: this.id,
++        pair: range.pair,
++        timestamp: +trade.ts,
++        price: +trade.price,
++        size: +trade.size,
++        side: trade.side.toLowerCase()
++      }))
++      .reverse() // oldest first, so each bar's close is its last trade
++
++    if (trades.length) {
++      this.emitTrades(null, trades)
++      totalRecovered += trades.length
++    }
++
++    if (page.length === 1000) {
++      range.cursor = page[page.length - 1].tradeId
++      console.log(
++        `[${this.id}.recoverMissingTrades] +${trades.length} ${range.pair} ... but there's more (back to ${new Date(+page[page.length - 1].ts).toISOString()})`
++      )
++      await this.waitBeforeContinueRecovery()
++      return this.getMissingTrades(range, totalRecovered)
++    }
++
++    console.log(
++      `[${this.id}.recoverMissingTrades] +${trades.length} ${range.pair} (${getHms(range.to - range.from)} blackout done)`
++    )
++
++    return totalRecovered
++  }
++
+   onApiCreated(api) {
+     api._liquidationSubscribed = false
+     this.startKeepAlive(api, 'ping', 30000)

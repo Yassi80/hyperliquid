@@ -344,7 +344,11 @@ def test_default_markets_match_the_aggr_server_config() -> None:
 
     conf = Path(__file__).parents[1] / "deploy" / "aggflows" / "aggr.config.json"
     pairs = set(json.loads(conf.read_text())["pairs"])
-    ours = {m for x in Config().aggflows.assets.values()
-            for m in (*x.spot_cex, *x.perp_cex, *x.perp_hl)}  # fmt: skip
+    assets = Config().aggflows.assets
+    ours = {m for x in assets.values() for m in (*x.spot_cex, *x.perp_cex)}
+    # perp_hl comes from the recorder ("HL:<coin>"); aggr-server still collects
+    # HYPERLIQUID:<coin> for the V3 cross-check.
+    assert all(x.perp_hl == [f"HL:{c}"] for c, x in assets.items())
+    ours |= {f"HYPERLIQUID:{c}" for c in assets}
     assert ours == pairs
     assert all(x.reference_market in pairs for x in Config().aggflows.assets.values())
