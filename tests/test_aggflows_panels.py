@@ -64,23 +64,25 @@ def test_panel_series(conn: sqlite3.Connection) -> None:
     assert t["complete"] == [True, True, True, None]
     assert t["liq_long"][:2] == [500.0, 0.0] and t["liq_short"][0] == 20.0
 
-    # CVD from the weekly open (Monday): no data Monday-Thursday, so missing flow throughout.
-    # One line per exchange (Binance = its USDT + USDC markets) ...
-    assert t["cvd_week_perp_v_hl"] == [per_market, 2 * per_market, 3 * per_market, None]
-    assert t["cvdp_week_perp_v_hl"] == [True, True, True, None]
-    assert t["cvd_week_spot_v_coinbase"] == t["cvd_week_perp_v_hl"]
-    assert t["cvd_week_spot_v_binance"][:3] == [2 * per_market, 3 * per_market, 5 * per_market]
+    # CVD from 0 at the window's first bar (like the HL panels), one line per exchange
+    # (Binance = its USDT + USDC markets); cvdp flags a bar where a market of the line was
+    # silent, not every bar after it.
+    assert t["cvd_perp_v_hl"] == [per_market, 2 * per_market, 3 * per_market, None]
+    assert t["cvdp_perp_v_hl"] == [False, False, False, None]
+    assert t["cvd_spot_v_coinbase"] == t["cvd_perp_v_hl"]
+    assert t["cvd_spot_v_binance"][:3] == [2 * per_market, 3 * per_market, 5 * per_market]
+    assert t["cvdp_spot_v_binance"] == [False, True, False, None]
     # ... and one over all spot / all perp markets, HL included.
     for k, venues in (
         ("perp", ["binance", "bybit", "okx", "bitget", "hl"]),
         ("spot", ["binance", "bybit", "okx", "bitget", "coinbase", "kraken"]),
     ):
         for i in range(3):
-            parts = sum(t[f"cvd_week_{k}_v_{v}"][i] for v in venues)
-            assert t[f"cvd_week_{k}_all"][i] == pytest.approx(parts)
-    # From the monthly open (Tuesday 1 Dec): the same sums; spot is tainted by 01:00 too.
-    assert t["cvd_month_spot_all"][2] == (3 * n_spot - 1) * per_market
-    assert "cvd_week_perp_cex" not in t  # baskets keep their delta bars only
+            parts = sum(t[f"cvd_{k}_v_{v}"][i] for v in venues)
+            assert t[f"cvd_{k}_all"][i] == pytest.approx(parts)
+    assert t["cvd_spot_all"][2] == (3 * n_spot - 1) * per_market
+    assert t["cvdp_spot_all"] == [False, True, False, None]
+    assert "cvd_perp_cex" not in t and "cvd_week_perp_all" not in t  # no anchored CVD
 
     # OI: Binance only (the others never polled), USD = coin x mark, funding as 8h %.
     assert t["oi_base"] == [100.0, 101.0, 102.0, None]
@@ -88,6 +90,23 @@ def test_panel_series(conn: sqlite3.Connection) -> None:
     assert t["oi_usd_binance"][0] == 1000.0 and t["oi_usd_okx"] == [None] * 4
     assert t["funding"][0] == pytest.approx(0.01)
     assert t["venues_expected"] == 5 and t["venues_reporting"] == [1, 1, 1, None]
+
+
+def test_cvd_starts_at_a_lines_first_bar_and_resumes_after_a_break(
+    conn: sqlite3.Connection,
+) -> None:
+    kraken = "KRAKEN:XBT/USD"
+    fake = FakeAggr(conn)
+    fill(fake, [m for m in BTC_MARKETS if m != kraken], T0, 180)
+    fill(fake, [kraken], T0 + HOUR_MS, 60)  # nothing before 01:00 or after 02:00
+    fill(fake, [kraken], T0 + 3 * HOUR_MS, 5)
+    flows = make_flows(conn, fake, now=NOW)
+    t = panels.build_timeframe(flows, "BTC", [], TIMEFRAMES["1h"], T0 - HOUR_MS, NOW)
+    per_market = 60 * (100.0 - 60.0)
+    # Window opens an hour before any data: every line starts at its own first bar.
+    assert t["cvd_spot_v_kraken"] == [None, None, per_market, None, per_market + 5 * 40.0]
+    assert t["cvd_perp_v_hl"][:4] == [None, per_market, 2 * per_market, 3 * per_market]
+    assert t["cvdp_spot_v_kraken"] == [None, None, False, None, False]
 
 
 def test_cvd_lines_per_exchange(conn: sqlite3.Connection) -> None:
@@ -111,7 +130,7 @@ def test_aggr_server_down_keeps_oi(conn: sqlite3.Connection) -> None:
     flows = AggFlows(AggflowsConfig(), conn, aggr=down, now=Clock(NOW))
     t = panels.build_timeframe(flows, "BTC", ["perp_cex"], TIMEFRAMES["1h"], T0, NOW)
     assert "502" in t["error"]
-    assert t["delta_perp_cex"] == [None] * 4 and t["cvd_week_perp_all"] == [None] * 4
+    assert t["delta_perp_cex"] == [None] * 4 and t["cvd_perp_all"] == [None] * 4
     assert t["oi_usd"][:3] == [1000.0, 1010.0, 1020.0]
 
 

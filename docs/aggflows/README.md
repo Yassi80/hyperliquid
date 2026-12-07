@@ -87,17 +87,22 @@ hlflows aggpoller --once                                         # one live poll
 The dashboard page (`hlflows dashboard`, rebuilt every 5 minutes on the VM) has a
 "cross-exchange flows" card under the HL charts for each coin in
 `[aggflows] dashboard_assets` (default all five assets; the coin must also be in
-`markets.coins`). It follows the page's coin and timeframe pickers and has its own:
-
-- **CVD from**: weekly or monthly open.
-- **OI in**: USD or coin units.
+`markets.coins`). It follows the page's coin and timeframe pickers and has its own
+**OI in** control (USD or coin units).
 
 Panels, top to bottom: reference price; liquidations per bar (longs liquidated blue,
 shorts red); spot CVD and perp CVD,
 each one line over all venues (HL included); spot CVD and perp CVD by exchange, one line
 per exchange (Binance = its USDT + USDC markets; same colour in both panels; named at the
-line's end); CVD is dotted from where it is missing flow; total OI; OI-weighted funding
-(8h %). Hovering shows every value for that bar, including CVD, OI and funding per venue
+line's end); total OI; OI-weighted funding
+(8h %).
+
+The dashboard's CVD lines start at 0 at the left edge of the window (200 bars by default,
+like the HL charts), or at a line's first bar with data if that is later. A line is dotted
+around a bar in which one of its markets reported nothing: the sum after it is short by
+that flow. A bar with no data at all is a break; the sum resumes after it. (Until
+2026-12-07 they started at the weekly or monthly open and stayed dotted after the first
+partial bar; `get_cvd` / `hlflows agg cvd` still work that way.) Hovering shows every value for that bar, including CVD, OI and funding per venue
 and which markets didn't report. (A per-bar taker delta panel was removed on 2026-12-07 at
 the owner's request; per-bar deltas stay in the interface, `hlflows agg bars`.)
 The badge shows markets and OI venues reporting in the last closed bar; its tooltip lists
@@ -119,7 +124,7 @@ card says so and still draws OI and funding (they come from the database).
 - **History starts at go-live:** trade bars from 2026-12-04 16:32 UTC, OI/funding from
   17:23 UTC. The Binance USDC, Bitget and Kraken markets and Bitget OI/funding start later,
   when they were deployed (`markets.md`). Bars before that list them as missing, so they
-  are partial, and a CVD line is dotted from its anchor until the anchor is past that date.
+  are partial, and a CVD line that includes them is dotted around those bars.
   - InfluxDB keeps 1m bars for about 35 days, 1h bars for about 5.7 years.
   - The nightly 1h rollup (Phase 5) will keep research history in the app database.
 - **Quotes:** USDT, USD and USDC are all treated as $1.

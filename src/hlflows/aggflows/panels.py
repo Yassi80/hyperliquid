@@ -5,10 +5,12 @@ Per asset and dashboard timeframe, one series per bar of the window (the same ba
 
 - price: the reference market's last trade in the bar
 - delta_<basket>, partial_<basket>, missing_<basket>: per-bar flow of each basket
-- cvd_<anchor>_<line>, cvdp_<anchor>_<line>: CVD from the weekly / monthly open, and
-  whether it is missing flow from some bar since the anchor (partial_since_anchor), for
-  the lines spot_all / perp_all (every spot / perp market, HL included) and
-  spot_v_<venue> / perp_v_<venue> (one venue's markets, e.g. Binance USDT + USDC)
+- cvd_<line>, cvdp_<line>: CVD from 0 at the window's first bar (like the HL panels; a
+  line starts at its first bar with data if that is later), and whether that bar is
+  partial (some market of the line reported nothing). A bar with no data at all is None
+  (a break in the line); the sum resumes after it. Lines are spot_all / perp_all (every
+  spot / perp market, HL included) and spot_v_<venue> / perp_v_<venue> (one venue's
+  markets, e.g. Binance USDT + USDC)
 - liq_long, liq_short: liquidations over the perp baskets (aggr-server; HL is absent)
 - oi_usd, oi_base, funding (OI-weighted, 8h %), and the same per venue
 - markets_reporting / markets_expected, venues_reporting / venues_expected, complete
@@ -24,12 +26,11 @@ from typing import Any
 from hlflows.aggflows.aggr import AggrError
 from hlflows.aggflows.interface import AggFlows
 from hlflows.data import bucket_starts
-from hlflows.timeutil import TIMEFRAMES, Timeframe, bucket_start, fmt_ms
+from hlflows.timeutil import Timeframe, fmt_ms
 
 # Baskets drawn, in legend order (spot_hl only where the asset has one: HYPE).
 PANEL_BASKETS = ("spot_cex", "spot_hl", "perp_cex", "perp_hl")
 PERP_BASKETS = ("perp_cex", "perp_hl")
-ANCHORS = ("week", "month")
 # Venue of a market, by its prefix ("HL:" = the recorder). Order = legend and colour order.
 VENUE_OF_PREFIX = {
     "BINANCE": "binance", "BINANCE_FUTURES": "binance", "BYBIT": "bybit", "OKEX": "okx",
@@ -100,10 +101,6 @@ def build_timeframe(
 ) -> dict[str, Any]:
     ws = flows.week_start
     grid = bucket_starts(tf, start, now, ws)
-    anchors = {
-        "week": bucket_start(now, TIMEFRAMES["1w"], ws),
-        "month": bucket_start(now, TIMEFRAMES["1M"], ws),
-    }
     out: dict[str, Any] = {"ts": [_utc(t) for t in grid], "ts_ms": grid, "error": None}
     n = len(grid)
 
@@ -112,20 +109,15 @@ def build_timeframe(
     groups = {b: flows.basket_markets(asset, b) for b in baskets}
     groups |= {_line_key(k, v): ms for k, vs in lines.items() for v, ms in vs.items()}
     rows: dict[str, dict[int, dict[str, Any]]] = {b: {} for b in baskets}
-    cvds: dict[tuple[str, str], dict[int, dict[str, Any]]] = {}
+    for key in line_keys:
+        rows[key] = {}
     try:
-        bars = flows.get_groups_flow_bars(
-            asset, groups, tf.name, min(start, *anchors.values()), now
-        )
+        bars = flows.get_groups_flow_bars(asset, groups, tf.name, start, now)
     except AggrError as exc:
         out["error"] = str(exc)
     else:
-        for b in baskets:
-            rows[b] = {r["ts"]: r for r in bars[b].iter_rows(named=True)}
-        for key in line_keys:
-            for name, anchor in anchors.items():
-                cvd = flows.cvd_from_bars(bars[key], tf.name, anchor, now)
-                cvds[(name, key)] = {r["ts"]: r for r in cvd.iter_rows(named=True)}
+        for key in rows:
+            rows[key] = {r["ts"]: r for r in bars[key].iter_rows(named=True)}
 
     def col(b: str, field: str) -> list[Any]:
         return [rows[b][t][field] if t in rows[b] else None for t in grid]
@@ -136,11 +128,14 @@ def build_timeframe(
         out[f"missing_{b}"] = [rows[b][t]["missing_markets"] or None if t in rows[b] else None
                                for t in grid]  # fmt: skip
     for key in line_keys:
-        for name in ANCHORS:
-            c = cvds.get((name, key), {})
-            out[f"cvd_{name}_{key}"] = [c[t]["cvd_usd"] if t in c else None for t in grid]
-            out[f"cvdp_{name}_{key}"] = [c[t]["partial_since_anchor"] if t in c else None
-                                         for t in grid]  # fmt: skip
+        total, cvd = 0.0, []
+        for t in grid:
+            r = rows[key].get(t)
+            if r is not None:
+                total += r["delta_usd"]
+            cvd.append(None if r is None else total)
+        out[f"cvd_{key}"] = cvd
+        out[f"cvdp_{key}"] = col(key, "partial")
 
     def first(t: int, field: str) -> Any:
         return next((rows[b][t][field] for b in baskets if t in rows[b]), None)
@@ -197,7 +192,6 @@ def build_asset(
         # CVD panels: one total line per kind, then one line per venue (in VENUE_ORDER)
         "cvd_venues": {k: [v for v in vs if v != "all"] for k, vs in lines.items()},
         "venues": flows.oi_venues(asset),
-        "anchors": list(ANCHORS),
         "tfs": {
             tf.name: build_timeframe(flows, asset, baskets, tf, starts[tf.name], now, lines)
             for tf in tfs
