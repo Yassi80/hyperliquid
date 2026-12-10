@@ -279,3 +279,18 @@ or the existing app actually does, and what we do.
   `footprint.tick`) from a config that lacks a coin now use the built-in value for it,
   so adding a coin to `markets.coins` is the only edit an older config needs.
 
+
+## 2026-12-10: coin volume recorded by aggr-server (patch 0007)
+
+- The dashboard's CVD panels are in coin units (owner's request). aggr-server's bars held
+  only quote volume (`vbuy`/`vsell` = Σ price × size), although every connector already
+  normalises `trade.size` to coin units (contracts × contract value, inverse converted).
+- `patches/0007-…` (`src/storage/influx.js`) also sums `trade.size` into `sbuy`/`ssell`,
+  writes them with the bar, and adds them to the resample query (1m → 1h → 1d).
+  `/historical` returns them without change (it selects every field). A bar restored at
+  startup from a point written before the patch has no `s*` fields; they start at 0.
+- No backfill: bars stored before the patch have null `sbuy`/`ssell`, and a bar spanning
+  the restart has only part of it. So the interface uses them only from
+  `[aggflows] coin_volume_since` (a UTC hour: the first full hour after deploy); earlier
+  bars keep the per-hour estimate (quote volume / that hour's last price; README).
+- Liquidations stay in USD (`lbuy`/`lsell` unchanged).

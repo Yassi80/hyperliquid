@@ -320,6 +320,21 @@ def test_older_config_gets_new_coin_thresholds_and_no_duplicate_coins() -> None:
     assert cfg.footprint.tick["ZEC"] == 0.1
 
 
+@pytest.mark.parametrize(
+    ("since", "error"),
+    [("", None), ("2026-12-10 09:00", None), ("2026-12-10T09:00:00", None),
+     ("2026-12-10 09:30", "on the hour"), ("soon", "not a date")],
+)  # fmt: skip
+def test_coin_volume_since_must_be_an_hour(since: str, error: str | None) -> None:
+    cfg = Config()
+    cfg.aggflows.coin_volume_since = since
+    if error is None:
+        cfg.validate()
+    else:
+        with pytest.raises(ValueError, match=error):
+            cfg.validate()
+
+
 def test_poll_offsets_default_for_a_venue_the_config_lacks() -> None:
     # An hlflows.toml written before Bitget was added lists only the first three venues.
     cfg = Config()

@@ -39,6 +39,7 @@ from hlflows.timeutil import (
     floor_ms,
     next_bucket_start,
     now_ms,
+    parse_date,
 )
 
 BASKETS = ("spot_cex", "spot_hl", "perp_cex", "perp_hl", "spot_all", "perp_all")
@@ -50,6 +51,8 @@ SNAPSHOT_WINDOWS_MIN = {"1h": 60, "4h": 240, "24h": 1440}
 # get_event_snapshot: OI "at" a moment is the latest ok poll in the minutes before it, at most
 # this many minutes old (polls are per minute; one failed poll shouldn't blank a venue).
 OI_TOLERANCE_MIN = 2
+# Coin units of aggr-server markets: converted per bar up to this timeframe (base_flows).
+BASE_TF_MS = HOUR_MS
 PCTILE_DAYS = 30
 
 MARKET_FLOW_SCHEMA: dict[str, Any] = {
@@ -58,6 +61,11 @@ MARKET_FLOW_SCHEMA: dict[str, Any] = {
     "close": pl.Float64,
     "buy_usd": pl.Float64,
     "sell_usd": pl.Float64,
+    # Taker volume in coin units: recorder markets exact; aggr-server markets recorded
+    # (patch 0007) from [aggflows] coin_volume_since, before it estimated from quote volume
+    # at the market's last trade price per hour (per bar for bars of 1h or less).
+    "buy_base": pl.Float64,
+    "sell_base": pl.Float64,
     "trades": pl.Int64,
     "liq_long_usd": pl.Float64,
     "liq_short_usd": pl.Float64,
@@ -71,6 +79,7 @@ FLOW_SCHEMA: dict[str, Any] = {
     "sell_usd": pl.Float64,
     "delta_usd": pl.Float64,
     "delta_ratio": pl.Float64,
+    "delta_base": pl.Float64,  # buy - sell in coin units (MARKET_FLOW_SCHEMA buy_base)
     "liq_long_usd": pl.Float64,
     "liq_short_usd": pl.Float64,
     "trades": pl.Int64,
@@ -99,17 +108,30 @@ OI_ROW_SCHEMA: dict[str, Any] = {
 }
 
 
-def to_market_flows(bars: pl.DataFrame) -> pl.DataFrame:
+def to_market_flows(bars: pl.DataFrame, exact_since: int | None = None) -> pl.DataFrame:
     """aggr-server bar fields -> flow fields (MARKET_FLOW_SCHEMA).
 
     Liquidation side (spec 5.1): aggr records a liquidation on the side of the forced
-    order, so lsell (forced sells) = longs liquidated and lbuy = shorts liquidated."""
+    order, so lsell (forced sells) = longs liquidated and lbuy = shorts liquidated.
+
+    Coin units: a bar opening at or after `exact_since` takes the recorded sbuy/ssell
+    (patch 0007); earlier bars, and any without them, estimate quote volume / close."""
+
+    def base(quote: str, size: str) -> pl.Expr:
+        estimate = (pl.col(quote) / pl.col("close")).fill_null(0.0)
+        if exact_since is None:
+            return estimate
+        exact = (pl.col("ts") >= exact_since) & pl.col(size).is_not_null()
+        return pl.when(exact).then(pl.col(size)).otherwise(estimate)
+
     return bars.select(
         "market",
         "ts",
         "close",
         pl.col("vbuy").alias("buy_usd"),
         pl.col("vsell").alias("sell_usd"),
+        base("vbuy", "sbuy").alias("buy_base"),
+        base("vsell", "ssell").alias("sell_base"),
         (pl.col("cbuy") + pl.col("csell")).round().cast(pl.Int64).alias("trades"),
         pl.col("lsell").alias("liq_long_usd"),
         pl.col("lbuy").alias("liq_short_usd"),
@@ -146,6 +168,9 @@ class AggFlows:
         self.aggr = aggr or AggrClient(cfg.aggr_url, cfg.aggr_timeout_s, cfg.cache_ttl_s)
         self.week_start = week_start
         self._now = now
+        self.coin_volume_since = (
+            parse_date(cfg.coin_volume_since) if cfg.coin_volume_since else None
+        )
 
     @classmethod
     def from_config(cls, cfg: Config, conn: sqlite3.Connection) -> AggFlows:
@@ -190,6 +215,8 @@ class AggFlows:
             pl.col("c").alias("close"),
             pl.col("buy_ntl").alias("buy_usd"),
             pl.col("sell_ntl").alias("sell_usd"),
+            pl.col("buy_sz").alias("buy_base"),
+            pl.col("sell_sz").alias("sell_base"),
             pl.col("n").alias("trades"),
             pl.lit(0.0).alias("liq_long_usd"),
             pl.lit(0.0).alias("liq_short_usd"),
@@ -201,12 +228,33 @@ class AggFlows:
         aggr_markets = [m for m in markets if not m.startswith(HL_PREFIX)]
         frames = [pl.DataFrame(schema=MARKET_FLOW_SCHEMA)]
         if aggr_markets:
-            frames.append(to_market_flows(self.aggr.bars(aggr_markets, tf_ms, start, end)))
+            bars = to_market_flows(
+                self.aggr.bars(aggr_markets, tf_ms, start, end), self.coin_volume_since
+            )
+            if tf_ms > BASE_TF_MS:
+                base = self.base_flows(aggr_markets, tf_ms, start, end)
+                bars = (
+                    bars.drop("buy_base", "sell_base")
+                    .join(base, on=["market", "ts"], how="left")
+                    .with_columns(pl.col("buy_base", "sell_base").fill_null(0.0))
+                    .select(list(MARKET_FLOW_SCHEMA))
+                )
+            frames.append(bars)
         for m in markets:
             if m.startswith(HL_PREFIX):
                 frames.append(self._hl_flows(m, tf_ms, floor_ms(start, tf_ms), end))
         return pl.concat(frames).filter(
             (pl.col("ts") >= floor_ms(start, tf_ms)) & (pl.col("ts") < end)
+        )
+
+    def base_flows(self, markets: list[str], tf_ms: int, start: int, end: int) -> pl.DataFrame:
+        """Coin-unit taker volume of aggr-server markets per `tf_ms` bar, summed from
+        BASE_TF_MS bars: recorded (from coin_volume_since) or each converted at its own last
+        trade price; one price for a whole 4h or 1d bar would be further off."""
+        bars = self.aggr.bars(markets, BASE_TF_MS, floor_ms(start, tf_ms), end)
+        hourly = to_market_flows(bars, self.coin_volume_since)
+        return hourly.group_by("market", (pl.col("ts") - pl.col("ts") % tf_ms).alias("ts")).agg(
+            pl.col("buy_base").sum(), pl.col("sell_base").sum()
         )
 
     # ------------------------------------------------------------------ flow bars
@@ -310,6 +358,7 @@ class AggFlows:
             missing = [m for m in markets if m not in reporting]
             buy = sum(b["buy_usd"] for b in bars)
             sell = sum(b["sell_usd"] for b in bars)
+            delta_base = sum(b["buy_base"] - b["sell_base"] for b in bars)
             rows.append(
                 (
                     ts,
@@ -318,6 +367,7 @@ class AggFlows:
                     sell,
                     buy - sell,
                     _ratio(buy - sell, buy + sell),
+                    delta_base,
                     sum(b["liq_long_usd"] for b in bars),
                     sum(b["liq_short_usd"] for b in bars),
                     sum(b["trades"] for b in bars),
@@ -360,6 +410,7 @@ class AggFlows:
                     sell,
                     buy - sell,
                     _ratio(buy - sell, buy + sell),
+                    float(g["delta_base"].sum()),
                     float(g["liq_long_usd"].sum()),
                     float(g["liq_short_usd"].sum()),
                     int(g["trades"].sum()),

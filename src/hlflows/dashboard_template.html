@@ -170,7 +170,9 @@
     <div id="aggchart" role="img" aria-label="Cross-exchange flow charts"></div>
     <div id="aggtable" hidden class="scroll"></div>
     <p class="note">Binance, Bybit, OKX, Coinbase, Bitget and Kraken trades via aggr-server; Hyperliquid trades from this app's
-      recorder; all in USD. An HL bar counts only if the recorder was connected for all of it. CVD starts at 0 at the left edge of the window (or at a line's first bar with data, if later), like the HL
+      recorder. Liquidations are in USD; CVD is in coin units (taker buys minus sells): Hyperliquid's exactly, the other
+      venues' <span id="coinvol"></span>.
+      An HL bar counts only if the recorder was connected for all of it. CVD starts at 0 at the left edge of the window (or at a line's first bar with data, if later), like the HL
       charts: one line for all spot and one for all perp markets (HL included), then each exchange on its own line
       (Binance = USDT + USDC markets). A line is dotted around bars in which one of its markets reported nothing (the
       readout names it): the sum after such a bar is short by the missing flow. A bar with no data at all is a break in
@@ -206,6 +208,7 @@ function usd(v) {
   return v.toFixed(0);
 }
 const num = (v, d = 2) => isNum(v) ? v.toLocaleString(undefined, { maximumFractionDigits: d }) : "—";
+const coins = (v) => isNum(v) && Math.abs(v) >= 1e4 ? usd(v) : num(v);  // compact past 10k
 const pct = (v, d = 2) => isNum(v) ? (v > 0 ? "+" : "") + v.toFixed(d) + "%" : "—";
 const arrow = (v) => !isNum(v) || v === 0 ? "" : (v > 0 ? "▲ " : "▼ ");
 const covPct = (v) => isNum(v) ? (v * 100).toFixed(1) + "%" : "—";
@@ -691,6 +694,9 @@ function renderAgg(c) {
   renderAggControls();
   renderAggBadge(a, t);
   document.getElementById("agglim").innerHTML = DATA.agg_limitations.map(s => `<li>${s}</li>`).join("");
+  const since = DATA.agg_coin_volume_since, est = "estimated from each hour's USD volume at that hour's last price";
+  document.getElementById("coinvol").textContent = since
+    ? `as aggr-server recorded it from ${since} UTC, and before that ${est}` : `${est} (aggr-server stored only USD volume)`;
   const err = document.getElementById("aggerr");
   err.hidden = !t.error; err.textContent = t.error ? `⚠ Trade flows unavailable: ${t.error}` : "";
   const charts = state.view === "charts";
@@ -720,7 +726,7 @@ function renderAggChart(a, t) {
   const ink2 = css("--ink-2"), muted = css("--muted"), grid = css("--grid"), axis = css("--axis");
   const buy = css("--buy"), sell = css("--sell"), perp = css("--perp");
   const coinOi = state.oiu === "coin";
-  const from = "from the window start (USD)";
+  const from = "from the window start (coin units)";
   AGG_PANELS.find(p => p.key === "cvd_spot").title = `Spot CVD, all venues, ${from}`;
   AGG_PANELS.find(p => p.key === "cvd_perp").title = `Perp CVD, all venues, ${from}`;
   AGG_PANELS.find(p => p.key === "cvdv_spot").title = `Spot CVD by exchange, ${from}`;
@@ -828,9 +834,9 @@ function showAggReadout(i) {
     [sw("--buy") + "longs liquidated", usd(t.liq_long[i])], [sw("--sell") + "shorts liquidated", usd(t.liq_short[i])]];
   const miss = (key) => t[`cvdp_${key}`][i] ? dim("(bar partial)") : "";
   for (const k of Object.keys(a.cvd_venues)) {
-    rows.push([sw(k === "spot" ? "--spot" : "--perp") + `${k} CVD, all`, usd(t[`cvd_${k}_all`][i]) + miss(`${k}_all`)]);
+    rows.push([sw(k === "spot" ? "--spot" : "--perp") + `${k} CVD, all`, coins(t[`cvd_${k}_all`][i]) + miss(`${k}_all`)]);
     for (const v of a.cvd_venues[k]) {
-      rows.push([sw(`--v-${v}`) + dim(VENUE[v] || v), usd(t[`cvd_${k}_v_${v}`][i]) + miss(`${k}_v_${v}`)]);
+      rows.push([sw(`--v-${v}`) + dim(VENUE[v] || v), coins(t[`cvd_${k}_v_${v}`][i]) + miss(`${k}_v_${v}`)]);
     }
   }
   rows.push([sw("--perp") + "OI total", oiFmt(coinOi ? t.oi_base[i] : t.oi_usd[i]) +
@@ -854,7 +860,7 @@ function renderAggTable(a, t) {
   const cols = [["time (UTC)", i => t.ts[i]], ["price", i => num(t.price[i], 6)],
     ...Object.keys(a.cvd_venues).flatMap(k => [`${k}_all`, ...a.cvd_venues[k].map(v => `${k}_v_${v}`)].map(key => [
       key.endsWith("_all") ? `${key.split("_")[0]} CVD` : `${key.split("_")[0]} CVD ${VENUE[key.split("_v_")[1]] || key}`,
-      i => usd(t[`cvd_${key}`][i]) + (t[`cvdp_${key}`][i] ? "*" : "")])),
+      i => coins(t[`cvd_${key}`][i]) + (t[`cvdp_${key}`][i] ? "*" : "")])),
     ["liq L", i => usd(t.liq_long[i])], ["liq S", i => usd(t.liq_short[i])],
     [coinOi ? "OI (coin)" : "OI (USD)", i => coinOi ? num(t.oi_base[i], 0) : usd(t.oi_usd[i])],
     ["funding 8h", i => pct(t.funding[i], 4)],
@@ -863,7 +869,7 @@ function renderAggTable(a, t) {
   const idx = [...t.ts.keys()].reverse();
   document.getElementById("aggtable").innerHTML = `<table><thead><tr>${cols.map(c => `<th scope="col">${c[0]}</th>`).join("")}</tr></thead>` +
     `<tbody>${idx.map(i => `<tr>${cols.map(c => `<td>${c[1](i)}</td>`).join("")}</tr>`).join("")}</tbody></table>` +
-    `<p class="note">* a market of that line reported nothing in the bar.</p>`;
+    `<p class="note">CVD in coin units, liquidations in USD. * a market of that line reported nothing in the bar.</p>`;
 }
 
 function render() {

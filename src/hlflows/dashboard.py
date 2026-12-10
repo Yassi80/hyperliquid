@@ -29,6 +29,7 @@ from hlflows.timeutil import (
     fmt_ms,
     next_bucket_start,
     now_ms,
+    parse_date,
 )
 from hlflows.wallets import positioning as pos
 
@@ -266,6 +267,12 @@ def build(
         "tfs": [tf.name for tf in tfs],
         "coins": {c: build_coin(cfg, conn, c, tfs, n_bars) | {"agg": agg.get(c)} for c in coins},
         "agg_limitations": LIMITATIONS,
+        # From this hour on aggr-server records coin volume; before it CVD is estimated.
+        "agg_coin_volume_since": (
+            fmt_ms(parse_date(cfg.aggflows.coin_volume_since))
+            if cfg.aggflows.coin_volume_since
+            else None
+        ),
         "coverage_note": (
             f"Watchlist = up to {cfg.wallets.max_active} wallets found in the trades feed "
             "(vaults and market makers excluded). Coverage = watchlist long (or short) "

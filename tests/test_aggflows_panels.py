@@ -64,13 +64,14 @@ def test_panel_series(conn: sqlite3.Connection) -> None:
     assert t["complete"] == [True, True, True, None]
     assert t["liq_long"][:2] == [500.0, 0.0] and t["liq_short"][0] == 20.0
 
-    # CVD from 0 at the window's first bar (like the HL panels), one line per exchange
-    # (Binance = its USDT + USDC markets); cvdp flags a bar where a market of the line was
-    # silent, not every bar after it.
-    assert t["cvd_perp_v_hl"] == [per_market, 2 * per_market, 3 * per_market, None]
+    # CVD in coin units (every trade at 100 here) from 0 at the window's first bar (like
+    # the HL panels), one line per exchange (Binance = its USDT + USDC markets); cvdp flags
+    # a bar where a market of the line was silent, not every bar after it.
+    coin = per_market / 100.0
+    assert t["cvd_perp_v_hl"] == [coin, 2 * coin, 3 * coin, None]
     assert t["cvdp_perp_v_hl"] == [False, False, False, None]
     assert t["cvd_spot_v_coinbase"] == t["cvd_perp_v_hl"]
-    assert t["cvd_spot_v_binance"][:3] == [2 * per_market, 3 * per_market, 5 * per_market]
+    assert t["cvd_spot_v_binance"][:3] == [2 * coin, 3 * coin, 5 * coin]
     assert t["cvdp_spot_v_binance"] == [False, True, False, None]
     # ... and one over all spot / all perp markets, HL included.
     for k, venues in (
@@ -80,7 +81,7 @@ def test_panel_series(conn: sqlite3.Connection) -> None:
         for i in range(3):
             parts = sum(t[f"cvd_{k}_v_{v}"][i] for v in venues)
             assert t[f"cvd_{k}_all"][i] == pytest.approx(parts)
-    assert t["cvd_spot_all"][2] == (3 * n_spot - 1) * per_market
+    assert t["cvd_spot_all"][2] == pytest.approx((3 * n_spot - 1) * coin)
     assert t["cvdp_spot_all"] == [False, True, False, None]
     assert "cvd_perp_cex" not in t and "cvd_week_perp_all" not in t  # no anchored CVD
 
@@ -102,10 +103,10 @@ def test_cvd_starts_at_a_lines_first_bar_and_resumes_after_a_break(
     fill(fake, [kraken], T0 + 3 * HOUR_MS, 5)
     flows = make_flows(conn, fake, now=NOW)
     t = panels.build_timeframe(flows, "BTC", [], TIMEFRAMES["1h"], T0 - HOUR_MS, NOW)
-    per_market = 60 * (100.0 - 60.0)
+    coin = 60 * (100.0 - 60.0) / 100.0  # per market and hour, at a price of 100
     # Window opens an hour before any data: every line starts at its own first bar.
-    assert t["cvd_spot_v_kraken"] == [None, None, per_market, None, per_market + 5 * 40.0]
-    assert t["cvd_perp_v_hl"][:4] == [None, per_market, 2 * per_market, 3 * per_market]
+    assert t["cvd_spot_v_kraken"] == [None, None, coin, None, coin + 5 * 0.4]
+    assert t["cvd_perp_v_hl"][:4] == [None, coin, 2 * coin, 3 * coin]
     assert t["cvdp_spot_v_kraken"] == [None, None, False, None, False]
 
 
@@ -142,9 +143,10 @@ def test_dashboard_page_has_agg_panels_for_dashboard_assets(
     assert Config().aggflows.dashboard_assets == ["BTC", "ETH", "SOL", "HYPE", "ZEC"]
     cfg = Config(
         storage=StorageConfig(db_path=":memory:", data_dir=str(tmp_path)),
-        aggflows=AggflowsConfig(dashboard_assets=["BTC"]),
+        aggflows=AggflowsConfig(dashboard_assets=["BTC"], coin_volume_since="2026-12-10T09:00"),
     )
     payload = dash.build(cfg, conn, ["BTC", "ETH"], [TIMEFRAMES["15m"], TIMEFRAMES["1h"]], 8)
+    assert payload["agg_coin_volume_since"] == "2026-12-10 09:00"
     btc = payload["coins"]["BTC"]["agg"]
     assert payload["coins"]["ETH"]["agg"] is None  # not a dashboard asset
     assert btc["venues"] == ["binance", "bybit", "okx", "bitget", "hl"]

@@ -23,6 +23,7 @@ from tests.conftest import fixture_json
 
 T0 = 1_796_342_400_000  # 2026-12-04 00:00 UTC (a Friday)
 COLUMNS = ["time", "market", "close", "vbuy", "vsell", "cbuy", "csell", "lbuy", "lsell"]
+SIZES = ["sbuy", "ssell"]  # patch 0007: served only by FakeAggr(sizes=True)
 
 
 # ------------------------------------------------------------------ a fake aggr-server
@@ -35,8 +36,9 @@ class FakeAggr:
     Recorder markets ("HL:BTC") given to add() go to the recorder's tables instead (needs
     `conn`): a 1m bar with its taker split, and coverage over `covered_ms` from its open."""
 
-    def __init__(self, conn: sqlite3.Connection | None = None) -> None:
+    def __init__(self, conn: sqlite3.Connection | None = None, sizes: bool = False) -> None:
         self.conn = conn
+        self.sizes = sizes  # serve sbuy/ssell columns (null for bars added without them)
         self.bars: dict[tuple[str, int], dict[str, Any]] = {}
         self.pending: list[dict[str, Any]] = []
         self.requests: list[tuple[int, int, int, list[str]]] = []
@@ -52,6 +54,8 @@ class FakeAggr:
         liq_short: float = 0.0,
         close: float | None = None,
         covered_ms: int = MINUTE_MS,
+        sbuy: float | None = None,
+        ssell: float | None = None,
     ) -> None:
         if market.startswith("HL:"):
             assert self.conn is not None, "FakeAggr(conn) for recorder markets"
@@ -65,6 +69,8 @@ class FakeAggr:
             "csell": trades - trades // 2,
             "lbuy": liq_short,
             "lsell": liq_long,
+            "sbuy": sbuy,
+            "ssell": ssell,
         }
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -81,13 +87,17 @@ class FakeAggr:
             o = out.setdefault((m, ts - ts % tf_i), {k: 0.0 for k in COLUMNS[3:]} | {"close": None})
             for k in COLUMNS[3:]:
                 o[k] += b[k]
+            for k in SIZES:  # Influx sum(): null only if no point has the field
+                if b[k] is not None:
+                    o[k] = (o.get(k) or 0.0) + b[k]
             if b["close"] is not None:
                 o["close"] = b["close"]
+        cols = COLUMNS + SIZES if self.sizes else COLUMNS
         results: list[Any] = [
-            [ts // 1000, m, o["close"], *(o[k] for k in COLUMNS[3:])] for (m, ts), o in out.items()
+            [ts // 1000, m, o["close"], *(o.get(k) for k in cols[3:])] for (m, ts), o in out.items()
         ]
         results += [p for p in self.pending if p["market"] in names and frm_i <= p["time"] < to_i]
-        columns = {c: i for i, c in enumerate(COLUMNS)} if out else {}
+        columns = {c: i for i, c in enumerate(cols)} if out else {}
         return httpx.Response(200, json={"format": "point", "columns": columns, "results": results})
 
 
@@ -347,6 +357,66 @@ def test_thin_market_reports_within_its_silence(conn: sqlite3.Connection) -> Non
     f2 = make_flows(conn, fake, now=T0 + 3 * HOUR_MS)
     df2 = f2.get_flow_bars("BTC", "spot_cex", "1m", T0 + 30 * MINUTE_MS, T0 + 31 * MINUTE_MS)
     assert df2["missing_markets"].to_list() == [[thin]]
+
+
+def test_delta_in_coin_units_converted_per_hour(conn: sqlite3.Connection) -> None:
+    """aggr-server stores only USD volume: each hour is converted at its own last price,
+    so a 4h bar isn't converted at one price. Recorder markets have exact sizes."""
+    fake = FakeAggr(conn)
+    m = "BINANCE_FUTURES:btcusdt"
+    fake.add(m, T0, buy=1000.0, trades=1, close=100.0)  # +10 coin
+    fake.add(m, T0 + HOUR_MS, sell=1000.0, trades=1, close=50.0)  # -20 coin
+    fake.add("HL:BTC", T0, buy=900.0, sell=0.0, trades=1, close=90.0)  # +10 coin, exact
+    f = make_flows(conn, fake, now=T0 + 5 * HOUR_MS)
+    groups = {"cex": [m], "hl": ["HL:BTC"]}
+    for tf in ("1h", "4h"):
+        bars = f.get_groups_flow_bars("BTC", groups, tf, T0, T0 + 4 * HOUR_MS)
+        assert bars["cex"]["delta_base"].sum() == pytest.approx(-10.0)  # not 0 at close 50
+        assert bars["cex"]["delta_usd"].sum() == 0.0
+        assert bars["hl"]["delta_base"].to_list() == [pytest.approx(10.0)]
+    assert f.get_flow_bars("BTC", "perp_cex", "1w", T0)["delta_base"][0] == pytest.approx(-10.0)
+
+
+def test_parse_coin_volume_null_where_not_recorded() -> None:
+    cols = {c: i for i, c in enumerate(COLUMNS + SIZES)}
+    t = T0 // 1000
+    bars = parse_historical(
+        {
+            "columns": cols,
+            "results": [
+                [t, "BYBIT:BTCUSDT", 100.0, 200.0, 0, 1, 0, 0, 0, None, None],  # before 0007
+                [t, "OKEX:BTC-USDT-SWAP", 100.0, 200.0, 50.0, 1, 1, 0, 0, 2.0, 0.5],
+                {"time": T0 + 10_000, "market": "OKEX:BTC-USDT-SWAP", "close": 101.0,
+                 "vbuy": 101.0, "vsell": 0, "sbuy": 1.0, "ssell": 0},  # pending 10 s bar
+            ],
+        },
+        MINUTE_MS,
+    )  # fmt: skip
+    by_market = {r["market"]: r for r in bars.iter_rows(named=True)}
+    assert by_market["BYBIT:BTCUSDT"]["sbuy"] is None
+    assert by_market["OKEX:BTC-USDT-SWAP"]["sbuy"] == 3.0
+    assert by_market["OKEX:BTC-USDT-SWAP"]["ssell"] == 0.5
+
+
+def test_coin_volume_recorded_from_the_cutover_hour(conn: sqlite3.Connection) -> None:
+    """From coin_volume_since, bars use aggr-server's recorded sbuy/ssell (patch 0007);
+    before it (and in a bar that lacks them) the per-hour estimate stays."""
+    fake = FakeAggr(conn, sizes=True)
+    m = "BINANCE_FUTURES:btcusdt"
+    since = T0 + 2 * HOUR_MS
+    fake.add(m, T0, buy=1000.0, trades=1, close=100.0, sbuy=99.0)  # before: estimate, 10
+    fake.add(m, T0 + HOUR_MS, buy=1000.0, trades=1, close=100.0)  # before: estimate, 10
+    fake.add(m, since, buy=1000.0, trades=2, close=50.0, sbuy=8.0)  # recorded, not 20
+    fake.add(m, since + HOUR_MS, sell=600.0, trades=1, close=60.0)  # no sizes: estimate, -10
+    f = make_flows(conn, fake, now=T0 + 5 * HOUR_MS, coin_volume_since="2026-12-04 02:00")
+    assert f.coin_volume_since == since
+    bars = f.get_groups_flow_bars("BTC", {"m": [m]}, "1h", T0, T0 + 4 * HOUR_MS)["m"]
+    assert bars["delta_base"].to_list() == [10.0, 10.0, 8.0, -10.0]
+    four = f.get_groups_flow_bars("BTC", {"m": [m]}, "4h", T0, T0 + 4 * HOUR_MS)["m"]
+    assert four["delta_base"].to_list() == [pytest.approx(18.0)]
+    unset = make_flows(conn, fake, now=T0 + 5 * HOUR_MS)  # no cutover: estimate everywhere
+    one = unset.get_groups_flow_bars("BTC", {"m": [m]}, "1h", since, since + HOUR_MS)["m"]
+    assert one["delta_base"].to_list() == [20.0]
 
 
 def test_derived_baskets_and_hl_spot_from_recorder(conn: sqlite3.Connection) -> None:

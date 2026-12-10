@@ -35,7 +35,8 @@ from the existing recorder (only HYPE: `HL:HYPE/spot`); `spot_all` = spot_cex + 
 `perp_all` = perp_cex + perp_hl.
 
 **get_flow_bars** rows: `ts, close_ref` (reference market's last trade in the bar, null if it
-had none), `buy_usd, sell_usd, delta_usd, delta_ratio` (null when there was no volume),
+had none), `buy_usd, sell_usd, delta_usd, delta_ratio` (null when there was no volume), `delta_base`
+(the delta in coin units, see below),
 `liq_long_usd` (longs liquidated), `liq_short_usd`, `trades`, `markets_expected,
 markets_reporting, complete, partial, missing_markets`.
 - A market *reports* a bar if it traded in it; a thin market (`thin_markets`) also reports
@@ -43,6 +44,13 @@ markets_reporting, complete, partial, missing_markets`.
 - `complete` is false until aggr-server has settled the bar (close + 2 min): the newest
   minute or two can still grow.
 - Bars where no market of the basket has any data are left out, never filled in.
+- `delta_base`: HL markets (recorder) use the exact traded sizes. aggr-server records
+  coin volume (`sbuy`/`ssell`, our patch 0007) from `[aggflows] coin_volume_since`, the
+  first full hour after that patch went live; bars from then on use it. Before it
+  aggr-server stored only quote (USD) volume, so each hour's (for 1m–1h bars, each bar's)
+  buys and sells are divided by that market's last trade price in it and summed. That is
+  an estimate: each hour's buys (and sells) are off by at most that hour's price range in
+  percent, and much less unless the flow was lopsided within the hour.
 
 **get_cvd** starts at 0 on the anchor, which must be a bar open (weekly open, monthly
 open, Monday close…). `partial_since_anchor` turns true from the first partial or
@@ -97,7 +105,8 @@ per exchange (Binance = its USDT + USDC markets; same colour in both panels; nam
 line's end); total OI; OI-weighted funding
 (8h %).
 
-The dashboard's CVD lines start at 0 at the left edge of the window (200 bars by default,
+The dashboard's CVD lines are in coin units (`delta_base`; since 2026-12-10, before that
+USD) and start at 0 at the left edge of the window (200 bars by default,
 like the HL charts), or at a line's first bar with data if that is later. A line is dotted
 around a bar in which one of its markets reported nothing: the sum after it is short by
 that flow. A bar with no data at all is a break; the sum resumes after it. (Until

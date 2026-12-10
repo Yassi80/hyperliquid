@@ -5,8 +5,9 @@ Per asset and dashboard timeframe, one series per bar of the window (the same ba
 
 - price: the reference market's last trade in the bar
 - delta_<basket>, partial_<basket>, missing_<basket>: per-bar flow of each basket
-- cvd_<line>, cvdp_<line>: CVD from 0 at the window's first bar (like the HL panels; a
-  line starts at its first bar with data if that is later), and whether that bar is
+- cvd_<line>, cvdp_<line>: CVD in coin units (delta_base) from 0 at the window's first
+  bar (like the HL panels; a line starts at its first bar with data if that is later),
+  and whether that bar is
   partial (some market of the line reported nothing). A bar with no data at all is None
   (a break in the line); the sum resumes after it. Lines are spot_all / perp_all (every
   spot / perp market, HL included) and spot_v_<venue> / perp_v_<venue> (one venue's
@@ -132,7 +133,7 @@ def build_timeframe(
         for t in grid:
             r = rows[key].get(t)
             if r is not None:
-                total += r["delta_usd"]
+                total += r["delta_base"]
             cvd.append(None if r is None else total)
         out[f"cvd_{key}"] = cvd
         out[f"cvdp_{key}"] = col(key, "partial")

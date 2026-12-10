@@ -1,0 +1,46 @@
+diff --git a/src/storage/influx.js b/src/storage/influx.js
+index 2b6b481..b7d848a 100644
+--- a/src/storage/influx.js
++++ b/src/storage/influx.js
+@@ -439,6 +439,8 @@ class InfluxStorage {
+             csell: 0,
+             vbuy: 0,
+             vsell: 0,
++            sbuy: 0,
++            ssell: 0,
+             lbuy: 0,
+             lsell: 0,
+             open: null,
+@@ -468,6 +470,12 @@ class InfluxStorage {
+ 
+         bars[market]['c' + trade.side] += trade.count || 1
+         bars[market]['v' + trade.side] += trade.price * trade.size
++        // aggflows patch 0007: taker volume in coin units too (sbuy/ssell). Connectors
++        // already give trade.size in coin units (contracts x contract value, inverse
++        // converted); v* keeps only price x size. A bar restored from a point written
++        // before this patch has no s* fields: start them at 0.
++        bars[market]['s' + trade.side] =
++          (bars[market]['s' + trade.side] || 0) + +trade.size
+       }
+     }
+ 
+@@ -573,6 +581,8 @@ class InfluxStorage {
+           if (bar.vbuy || bar.vsell) {
+             fields.vbuy = bar.vbuy
+             fields.vsell = bar.vsell
++            fields.sbuy = bar.sbuy || 0
++            fields.ssell = bar.ssell || 0
+             fields.cbuy = bar.cbuy
+             fields.csell = bar.csell
+           }
+@@ -747,7 +757,9 @@ class InfluxStorage {
+       sum(lsell) AS lsell, 
+       sum(vol) AS vol, 
+       sum(vbuy) AS vbuy, 
+-      sum(vsell) AS vsell`
++      sum(vsell) AS vsell,
++      sum(sbuy) AS sbuy,
++      sum(ssell) AS ssell`
+ 
+       const query_from = `${config.influxDatabase}.${config.influxRetentionPrefix}${sourceTimeframeLitteral}.${config.influxMeasurement}_${sourceTimeframeLitteral}`
+       const query_into = `${config.influxDatabase}.${config.influxRetentionPrefix}${destinationTimeframeLitteral}.${config.influxMeasurement}_${destinationTimeframeLitteral}`

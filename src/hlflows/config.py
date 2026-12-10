@@ -7,7 +7,7 @@ from pathlib import Path
 
 import msgspec
 
-from hlflows.timeutil import WEEKDAYS
+from hlflows.timeutil import HOUR_MS, WEEKDAYS, parse_date
 
 DEFAULT_CONFIG_PATHS = ("hlflows.toml",)
 
@@ -311,6 +311,10 @@ class AggflowsConfig(msgspec.Struct, forbid_unknown_fields=True):
     dashboard_assets: list[str] = msgspec.field(
         default_factory=lambda: ["BTC", "ETH", "SOL", "HYPE", "ZEC"]
     )
+    # UTC hour from which aggr-server bars carry taker volume in coin units (sbuy/ssell, our
+    # patch 0007), e.g. "2026-12-10 09:00": the first full hour after that patch went live.
+    # Bars before it (or with this empty) estimate coin volume from USD volume.
+    coin_volume_since: str = ""
 
 
 class Config(msgspec.Struct, forbid_unknown_fields=True):
@@ -339,6 +343,13 @@ class Config(msgspec.Struct, forbid_unknown_fields=True):
             raise ValueError("rate_limit.ceiling_pct must be in (0, 100]")
         if self.funding.percentile_window_days < 1:
             raise ValueError("funding.percentile_window_days must be >= 1")
+        if since := self.aggflows.coin_volume_since:
+            try:
+                since_ms = parse_date(since)
+            except ValueError:
+                raise ValueError(f"aggflows.coin_volume_since: not a date: {since!r}") from None
+            if since_ms % HOUR_MS:
+                raise ValueError("aggflows.coin_volume_since must be on the hour (UTC)")
         self.markets.coins = list(dict.fromkeys(self.markets.coins))  # a repeated coin: once
         # A per-coin table from a config written before a coin was added lacks it: use the
         # built-in value for the coins it leaves out.

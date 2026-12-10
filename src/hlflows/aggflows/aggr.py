@@ -11,6 +11,8 @@ Only `hlflows.aggflows` talks to aggr-server. Responses mix two row shapes
 
 A bar with liquidations but no trades has null volume/count fields; those count as 0.
 The bar's `close` is the last trade price in it, or null when it had no trade.
+`sbuy`/`ssell` (taker volume in coin units, our patch 0007) are null in bars stored before
+that patch: they stay null unless some row of the bar has them.
 """
 
 from __future__ import annotations
@@ -39,11 +41,12 @@ RESAMPLE_INTERVAL_MS = 60_000  # aggr-server influxResampleInterval
 # A bar is final once aggr-server has resampled past it twice (deviations.md).
 SETTLE_MS = 2 * RESAMPLE_INTERVAL_MS
 SUM_FIELDS = ("vbuy", "vsell", "cbuy", "csell", "lbuy", "lsell")
+SIZE_FIELDS = ("sbuy", "ssell")  # coin units (patch 0007); null where not recorded
 BAR_SCHEMA: dict[str, Any] = {
     "market": pl.String,
     "ts": pl.Int64,
     "close": pl.Float64,
-    **{f: pl.Float64 for f in SUM_FIELDS},
+    **{f: pl.Float64 for f in (*SUM_FIELDS, *SIZE_FIELDS)},
 }
 USER_AGENT = "hlflows-aggflows/1.0"
 
@@ -68,8 +71,9 @@ def parse_historical(data: Any, tf_ms: int) -> pl.DataFrame:
     if not isinstance(data, dict) or not isinstance(data.get("results"), list):
         raise AggrError(f"unexpected /historical response: {str(data)[:200]}")
     columns: dict[str, int] = data.get("columns") or {}
-    # (market, bar open) -> [time of close, close, *SUM_FIELDS]
+    # (market, bar open) -> [time of close, close, *SUM_FIELDS, *SIZE_FIELDS]
     acc: dict[tuple[str, int], list[Any]] = {}
+    n_sum = len(SUM_FIELDS)
     for row in data["results"]:
         if isinstance(row, dict):  # pending 10 s bar, time in ms
             t = int(row["time"])
@@ -81,7 +85,7 @@ def parse_historical(data: Any, tf_ms: int) -> pl.DataFrame:
         if not isinstance(market, str):
             raise AggrError(f"/historical row without market: {str(row)[:200]}")
         bucket = floor_ms(t, tf_ms)
-        a = acc.setdefault((market, bucket), [-1, None, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        a = acc.setdefault((market, bucket), [-1, None, *[0.0] * n_sum, *[None] * len(SIZE_FIELDS)])
         close = _field(row, columns, "close")
         if close is not None and t >= a[0]:
             a[0], a[1] = t, float(close)
@@ -89,6 +93,10 @@ def parse_historical(data: Any, tf_ms: int) -> pl.DataFrame:
             v = _field(row, columns, name)
             if v:
                 a[2 + i] += float(v)
+        for i, name in enumerate(SIZE_FIELDS):
+            v = _field(row, columns, name)
+            if v is not None:
+                a[2 + n_sum + i] = (a[2 + n_sum + i] or 0.0) + float(v)
     rows = [(m, ts, a[1], *a[2:]) for (m, ts), a in acc.items()]
     return pl.DataFrame(rows, schema=BAR_SCHEMA, orient="row").sort("market", "ts")
 
